@@ -1,0 +1,193 @@
+const AppError = require('../errors/AppError');
+const { fieldFileUrl } = require('../config/uploads');
+const { toBool } = require('../utils/sanitize');
+const {
+  Candidate,
+  CandidateHiring,
+  CandidateInterviewAttempt,
+  Interview,
+  Company,
+  Sequelize,
+} = require('../models');
+
+const HIRING_INCLUDE = [
+  {
+    model: CandidateInterviewAttempt,
+    as: 'attempt',
+    attributes: [],
+    required: true,
+    include: [
+      {
+        model: Interview,
+        as: 'interview',
+        attributes: [],
+        required: true,
+        include: [{ model: Company, as: 'company', attributes: [], required: true }],
+      },
+    ],
+  },
+];
+
+const HIRING_ATTRS = {
+  include: [
+    [Sequelize.col('attempt.attempt_number'), 'attempt_number'],
+    [Sequelize.col('attempt.interview.title'), 'interview_title'],
+    [Sequelize.col('attempt.interview.country'), 'deployment_country'],
+    [Sequelize.col('attempt.interview.interview_date'), 'interview_date'],
+    [Sequelize.col('attempt.interview.company.name'), 'company_name'],
+    [Sequelize.col('attempt.interview.company.code'), 'company_code'],
+  ],
+};
+
+const findHiringDetail = id => CandidateHiring.findOne({
+  where: { id },
+  attributes: HIRING_ATTRS,
+  include: HIRING_INCLUDE,
+  raw: true,
+});
+
+exports.getCandidateHirings = async (candidateId, userId) => {
+  const candidate = await Candidate.findOne({
+    where: { id: candidateId, user_id: userId },
+    attributes: ['id'],
+  });
+  if (!candidate) {
+    throw new AppError('Candidate not found', 404);
+  }
+
+  return CandidateHiring.findAll({
+    where: { candidate_id: candidateId },
+    attributes: HIRING_ATTRS,
+    include: [
+      {
+        model: CandidateInterviewAttempt,
+        as: 'attempt',
+        attributes: [],
+        required: true,
+        include: [
+          {
+            model: Interview,
+            as: 'interview',
+            where: { user_id: userId },
+            attributes: [],
+            required: true,
+            include: [{ model: Company, as: 'company', attributes: [], required: true }],
+          },
+        ],
+      },
+    ],
+    order: [
+      ['hiring_date', 'DESC'],
+      ['id', 'DESC'],
+    ],
+    raw: true,
+  });
+};
+
+exports.createCandidateHiring = async (candidateId, userId, body, files = {}) => {
+  const {
+    interview_attempt_id, hiring_date, currency, monthly_salary, food_allowance,
+    accommodation_allowance, transport_allowance, duty_hours, gamca_status, remarks, mark_deployed,
+  } = body;
+
+  const validAttempt = await CandidateInterviewAttempt.findOne({
+    where: { id: interview_attempt_id, candidate_id: candidateId },
+    include: [
+      {
+        model: Interview,
+        as: 'interview',
+        where: { user_id: userId },
+        attributes: ['id'],
+        required: true,
+      },
+    ],
+  });
+  if (!validAttempt) {
+    throw new AppError('Interview attempt record not found', 404);
+  }
+
+  const ticketUrl = fieldFileUrl(files, 'ticket_doc');
+  const created = await CandidateHiring.create({
+    candidate_id: Number(candidateId),
+    interview_attempt_id: Number(interview_attempt_id),
+    hiring_date,
+    currency: currency || 'AED',
+    monthly_salary: parseFloat(monthly_salary) || 0,
+    food_allowance: parseFloat(food_allowance) || 0,
+    accommodation_allowance: parseFloat(accommodation_allowance) || 0,
+    transport_allowance: parseFloat(transport_allowance) || 0,
+    duty_hours: duty_hours || '8 Hours',
+    gamca_status: gamca_status || 'PENDING',
+    gamca_url: fieldFileUrl(files, 'gamca_doc'),
+    interview_form_url: fieldFileUrl(files, 'interview_form'),
+    consent_video_url: fieldFileUrl(files, 'consent_video'),
+    offer_letter_url: fieldFileUrl(files, 'offer_letter'),
+    pcc_url: fieldFileUrl(files, 'pcc_doc'),
+    visa_url: fieldFileUrl(files, 'visa_doc'),
+    ticket_url: ticketUrl,
+    remarks: remarks || null,
+  });
+
+  await validAttempt.update({ status: 'SELECTED' });
+
+  const nextCandidateStatus = toBool(mark_deployed) || ticketUrl ? 'DEPLOYED' : 'SELECTED';
+  await Candidate.update(
+    { current_status: nextCandidateStatus },
+    { where: { id: candidateId, user_id: userId } },
+  );
+
+  return findHiringDetail(created.id);
+};
+
+exports.updateCandidateHiring = async (hiringId, userId, body, files = {}) => {
+  const existing = await CandidateHiring.findOne({
+    where: { id: hiringId },
+    include: [
+      {
+        model: Candidate,
+        as: 'candidate',
+        where: { user_id: userId },
+        attributes: ['id'],
+        required: true,
+      },
+    ],
+  });
+  if (!existing) {
+    throw new AppError('Hiring record not found', 404);
+  }
+
+  const {
+    hiring_date, currency, monthly_salary, food_allowance, accommodation_allowance,
+    transport_allowance, duty_hours, gamca_status, remarks, mark_deployed,
+  } = body;
+
+  const ticketUrl = fieldFileUrl(files, 'ticket_doc', existing.ticket_url);
+
+  await existing.update({
+    hiring_date: hiring_date || existing.hiring_date,
+    currency: currency || existing.currency,
+    monthly_salary: monthly_salary !== undefined ? parseFloat(monthly_salary) || 0 : existing.monthly_salary,
+    food_allowance: food_allowance !== undefined ? parseFloat(food_allowance) || 0 : existing.food_allowance,
+    accommodation_allowance: accommodation_allowance !== undefined ? parseFloat(accommodation_allowance) || 0 : existing.accommodation_allowance,
+    transport_allowance: transport_allowance !== undefined ? parseFloat(transport_allowance) || 0 : existing.transport_allowance,
+    duty_hours: duty_hours || existing.duty_hours,
+    gamca_status: gamca_status || existing.gamca_status,
+    gamca_url: fieldFileUrl(files, 'gamca_doc', existing.gamca_url),
+    interview_form_url: fieldFileUrl(files, 'interview_form', existing.interview_form_url),
+    consent_video_url: fieldFileUrl(files, 'consent_video', existing.consent_video_url),
+    offer_letter_url: fieldFileUrl(files, 'offer_letter', existing.offer_letter_url),
+    pcc_url: fieldFileUrl(files, 'pcc_doc', existing.pcc_url),
+    visa_url: fieldFileUrl(files, 'visa_doc', existing.visa_url),
+    ticket_url: ticketUrl,
+    remarks: remarks !== undefined ? remarks : existing.remarks,
+  });
+
+  if (toBool(mark_deployed) || ticketUrl) {
+    await Candidate.update(
+      { current_status: 'DEPLOYED' },
+      { where: { id: existing.candidate_id, user_id: userId } },
+    );
+  }
+
+  return findHiringDetail(hiringId);
+};

@@ -1,0 +1,18 @@
+const express = require('express');
+const { protect } = require('../middleware/authMiddleware');
+const { hiringUpload } = require('../config/uploads');
+const { validate } = require('../middleware/validateMiddleware');
+const { validateCreateHiring } = require('../validators/hiringValidator');
+const {
+  getCandidateHirings,
+  createCandidateHiring,
+  updateCandidateHiring,
+} = require('../controllers/hiringController');
+
+const router = express.Router();
+
+router.get('/candidates/:candidateId/hirings', protect, getCandidateHirings);
+router.post('/candidates/:candidateId/hirings', protect, hiringUpload, validate(validateCreateHiring), createCandidateHiring);
+router.put('/hirings/:hiringId', protect, hiringUpload, updateCandidateHiring);
+
+module.exports = router;

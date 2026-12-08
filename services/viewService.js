@@ -1,0 +1,286 @@
+const AppError = require('../errors/AppError');
+const { toNumber } = require('../utils/sanitize');
+const {
+  Candidate,
+  CandidateDocument,
+  CandidateEducation,
+  CandidateExperience,
+  CandidateIdDocument,
+  CandidateInterviewAttempt,
+  CandidateHiring,
+  Agent,
+  Company,
+  Interview,
+  Sequelize,
+  sequelize,
+} = require('../models');
+
+const tally = (rows, key = 'current_status') => {
+  const t = { total: 0 };
+  rows.forEach(r => {
+    const k = String(r[key]).toLowerCase();
+    t[k] = toNumber(r.count);
+    t.total += toNumber(r.count);
+  });
+  return t;
+};
+
+exports.getCandidateView = async (id, userId) => {
+  const candidate = await Candidate.findOne({
+    where: { id, user_id: userId },
+    attributes: {
+      include: [
+        [Sequelize.col('agent.name'), 'agent_name'],
+        [Sequelize.col('agent.phone'), 'agent_phone'],
+        [Sequelize.col('agent.photo_url'), 'agent_photo_url'],
+      ],
+    },
+    include: [{ model: Agent, as: 'agent', attributes: [], required: false }],
+    raw: true,
+  });
+  if (!candidate) throw new AppError('Candidate not found', 404);
+
+  const [documents, education, experience, idDocuments, interviews, hirings] = await Promise.all([
+    CandidateDocument.findOne({ where: { candidate_id: candidate.id }, raw: true }),
+    CandidateEducation.findAll({ where: { candidate_id: candidate.id }, order: [['id', 'DESC']], raw: true }),
+    CandidateExperience.findAll({ where: { candidate_id: candidate.id }, order: [['id', 'DESC']], raw: true }),
+    CandidateIdDocument.findAll({ where: { candidate_id: candidate.id }, order: [['id', 'DESC']], raw: true }),
+    CandidateInterviewAttempt.findAll({
+      where: { candidate_id: candidate.id },
+      attributes: [
+        'id',
+        'interview_id',
+        'attempt_number',
+        'status',
+        'remarks',
+        [Sequelize.col('interview.title'), 'interview_title'],
+        [Sequelize.col('interview.country'), 'country'],
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
+        [Sequelize.col('interview.company.name'), 'company_name'],
+      ],
+      include: [
+        {
+          model: Interview,
+          as: 'interview',
+          where: { user_id: userId },
+          attributes: [],
+          required: true,
+          include: [{ model: Company, as: 'company', attributes: [], required: true }],
+        },
+      ],
+      order: [
+        [Sequelize.col('interview.interview_date'), 'DESC'],
+        ['id', 'DESC'],
+      ],
+      raw: true,
+    }),
+    CandidateHiring.findAll({
+      where: { candidate_id: candidate.id },
+      attributes: {
+        include: [
+          [Sequelize.fn('DATE_FORMAT', Sequelize.col('CandidateHiring.hiring_date'), '%Y-%m-%d'), 'hiring_date'],
+          [Sequelize.col('attempt.interview.title'), 'interview_title'],
+          [Sequelize.col('attempt.interview.country'), 'deployment_country'],
+          [Sequelize.col('attempt.interview.company.name'), 'company_name'],
+        ],
+      },
+      include: [
+        {
+          model: CandidateInterviewAttempt,
+          as: 'attempt',
+          attributes: [],
+          required: true,
+          include: [
+            {
+              model: Interview,
+              as: 'interview',
+              attributes: [],
+              required: true,
+              include: [{ model: Company, as: 'company', attributes: [], required: true }],
+            },
+          ],
+        },
+      ],
+      order: [
+        ['hiring_date', 'DESC'],
+        ['id', 'DESC'],
+      ],
+      raw: true,
+    }),
+  ]);
+
+  return {
+    ...candidate,
+    documents: documents || null,
+    education,
+    experience,
+    id_documents: idDocuments,
+    interviews,
+    hirings,
+  };
+};
+
+exports.getAgentView = async (id, userId) => {
+  const agent = await Agent.findOne({ where: { id, user_id: userId }, raw: true });
+  if (!agent) throw new AppError('Agent not found', 404);
+
+  const [candidates, statusRows] = await Promise.all([
+    Candidate.findAll({
+      where: { agent_id: agent.id, user_id: userId },
+      attributes: [
+        'id', 'full_name', 'candidate_code', 'phone', 'profession_applied',
+        'target_country', 'current_status', 'candidate_photo_url',
+      ],
+      order: [['id', 'DESC']],
+      limit: 100,
+      raw: true,
+    }),
+    Candidate.findAll({
+      where: { agent_id: agent.id, user_id: userId },
+      attributes: [
+        'current_status',
+        [Sequelize.fn('COUNT', Sequelize.col('id')), 'count'],
+      ],
+      group: ['current_status'],
+      raw: true,
+    }),
+  ]);
+
+  return { ...agent, stats: tally(statusRows), candidates };
+};
+
+exports.getCompanyView = async (id, userId) => {
+  const company = await Company.findOne({ where: { id, user_id: userId }, raw: true });
+  if (!company) throw new AppError('Company not found', 404);
+
+  const [drives, outcomeRows, selected] = await Promise.all([
+    Interview.findAll({
+      where: { company_id: company.id, user_id: userId },
+      attributes: [
+        'id',
+        'title',
+        'country',
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
+        [Sequelize.fn('COUNT', Sequelize.col('attempts.id')), 'assigned'],
+        [Sequelize.literal("COALESCE(SUM(attempts.status = 'SELECTED'), 0)"), 'selected'],
+      ],
+      include: [{ model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false }],
+      group: ['Interview.id'],
+      order: [['interview_date', 'DESC']],
+      limit: 50,
+      subQuery: false,
+      raw: true,
+    }),
+    CandidateInterviewAttempt.findAll({
+      attributes: [
+        'status',
+        [Sequelize.fn('COUNT', Sequelize.col('CandidateInterviewAttempt.id')), 'count'],
+      ],
+      include: [
+        {
+          model: Interview,
+          as: 'interview',
+          where: { company_id: company.id, user_id: userId },
+          attributes: [],
+          required: true,
+        },
+      ],
+      group: ['CandidateInterviewAttempt.status'],
+      raw: true,
+    }),
+    Candidate.findAll({
+      attributes: [
+        [Sequelize.fn('DISTINCT', Sequelize.col('Candidate.id')), 'id'],
+        'full_name',
+        'candidate_code',
+        'profession_applied',
+        'current_status',
+        'candidate_photo_url',
+      ],
+      include: [
+        {
+          model: CandidateInterviewAttempt,
+          as: 'interview_attempts',
+          where: { status: 'SELECTED' },
+          attributes: [],
+          required: true,
+          include: [
+            {
+              model: Interview,
+              as: 'interview',
+              where: { company_id: company.id, user_id: userId },
+              attributes: [],
+              required: true,
+            },
+          ],
+        },
+      ],
+      order: [['id', 'DESC']],
+      limit: 100,
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
+
+  return {
+    ...company,
+    drive_count: drives.length,
+    stats: tally(outcomeRows, 'status'),
+    interviews: drives.map(d => ({
+      ...d,
+      assigned: toNumber(d.assigned),
+      selected: toNumber(d.selected),
+    })),
+    selected_candidates: selected,
+  };
+};
+
+exports.getInterviewView = async (id, userId) => {
+  const interview = await Interview.findOne({
+    where: { id, user_id: userId },
+    attributes: [
+      'id',
+      'company_id',
+      'title',
+      'country',
+      [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
+      [sequelize.literal('DATEDIFF(Interview.interview_date, CURDATE())'), 'days_left'],
+      [Sequelize.col('company.name'), 'company_name'],
+      [Sequelize.col('company.code'), 'company_code'],
+    ],
+    include: [{ model: Company, as: 'company', attributes: [], required: true }],
+    raw: true,
+  });
+  if (!interview) throw new AppError('Interview drive not found', 404);
+
+  const attempts = await CandidateInterviewAttempt.findAll({
+    where: { interview_id: interview.id },
+    attributes: [
+      'id',
+      'candidate_id',
+      'attempt_number',
+      'status',
+      'remarks',
+      [Sequelize.col('candidate.full_name'), 'full_name'],
+      [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
+      [Sequelize.col('candidate.phone'), 'phone'],
+      [Sequelize.col('candidate.profession_applied'), 'profession_applied'],
+      [Sequelize.col('candidate.candidate_photo_url'), 'candidate_photo_url'],
+    ],
+    include: [{ model: Candidate, as: 'candidate', attributes: [], required: true }],
+    order: [['id', 'ASC']],
+    raw: true,
+  });
+
+  const stats = { total: attempts.length, pending: 0, selected: 0, rejected: 0, absent: 0 };
+  attempts.forEach(a => {
+    stats[String(a.status).toLowerCase()] += 1;
+  });
+
+  return {
+    ...interview,
+    days_left: toNumber(interview.days_left),
+    stats,
+    attempts,
+  };
+};

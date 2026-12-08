@@ -1,0 +1,41 @@
+const express = require('express');
+
+const authRoutes = require('./authRoutes');
+const optionsRoutes = require('./optionsRoutes');
+const agentRoutes = require('./agentRoutes');
+const companyRoutes = require('./companyRoutes');
+const candidateRoutes = require('./candidateRoutes');
+const profileRoutes = require('./profileRoutes');
+const interviewRoutes = require('./interviewRoutes');
+const hiringRoutes = require('./hiringRoutes');
+const dashboardRoutes = require('./dashboardRoutes');
+const notificationRoutes = require('./notificationRoutes');
+const searchRoutes = require('./searchRoutes');
+const viewRoutes = require('./viewRoutes');
+const bundleRoutes = require('./bundleRoutes');
+
+const router = express.Router();
+
+router.get('/health', (req, res) => {
+  res.json({
+    success: true,
+    service: 'Candidate360 API',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+router.use('/auth', authRoutes);
+router.use('/options', optionsRoutes);
+router.use('/agents', agentRoutes);
+router.use('/companies', companyRoutes);
+router.use('/candidates', candidateRoutes);
+router.use('/candidates', bundleRoutes);
+router.use('/', profileRoutes);
+router.use('/', interviewRoutes);
+router.use('/', hiringRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/notifications', notificationRoutes);
+router.use('/search', searchRoutes);
+router.use('/view', viewRoutes);
+
+module.exports = router;

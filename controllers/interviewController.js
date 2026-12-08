@@ -1,0 +1,49 @@
+const interviewService = require('../services/interviewService');
+const asyncHandler = require('../utils/asyncHandler');
+const { sendSuccess } = require('../utils/response');
+
+exports.getInterviews = asyncHandler(async (req, res) => {
+  const result = await interviewService.listInterviews(req.user.id, req.query);
+  return sendSuccess(res, result);
+});
+
+exports.getInterviewById = asyncHandler(async (req, res) => {
+  const data = await interviewService.getInterviewById(req.params.id, req.user.id);
+  return sendSuccess(res, { data });
+});
+
+exports.createInterview = asyncHandler(async (req, res) => {
+  const data = await interviewService.createInterview(req.user.id, req.body);
+  return sendSuccess(res, { message: 'Interview scheduled successfully', data }, 201);
+});
+
+exports.assignCandidatesToInterview = asyncHandler(async (req, res) => {
+  const assigned = await interviewService.assignCandidatesToInterview(
+    req.params.id,
+    req.user.id,
+    req.body,
+  );
+  return sendSuccess(res, { message: 'Candidates assigned to interview', assigned });
+});
+
+exports.updateInterviewAttempt = asyncHandler(async (req, res) => {
+  const data = await interviewService.updateInterviewAttempt(
+    req.params.attemptId,
+    req.user.id,
+    req.body,
+  );
+  return sendSuccess(res, { message: 'Interview result updated', data });
+});
+
+exports.getCandidateInterviewHistory = asyncHandler(async (req, res) => {
+  const data = await interviewService.getCandidateInterviewHistory(
+    req.params.candidateId,
+    req.user.id,
+  );
+  return sendSuccess(res, { data });
+});
+
+exports.deleteInterview = asyncHandler(async (req, res) => {
+  const id = await interviewService.deleteInterview(req.params.id, req.user.id);
+  return sendSuccess(res, { id });
+});

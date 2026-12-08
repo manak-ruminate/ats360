@@ -1,0 +1,32 @@
+module.exports = (sequelize, DataTypes) => {
+  const User = sequelize.define(
+    'User',
+    {
+      id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+      name: { type: DataTypes.STRING(120), allowNull: false },
+      email: { type: DataTypes.STRING(150), allowNull: false, unique: true },
+      password_hash: { type: DataTypes.STRING(255), allowNull: false },
+      role: { type: DataTypes.STRING(50), defaultValue: 'admin' },
+    },
+    {
+      tableName: 'users',
+      timestamps: true,
+      createdAt: 'created_at',
+      updatedAt: 'update_at',
+      paranoid: true,
+      deletedAt: 'delete_at',
+      indexes: [
+        { name: 'idx_users_email_delete', fields: ['email', 'delete_at'] },
+      ],
+    },
+  );
+
+  User.associate = models => {
+    User.hasMany(models.Agent, { foreignKey: 'user_id', as: 'agents', onDelete: 'CASCADE' });
+    User.hasMany(models.Company, { foreignKey: 'user_id', as: 'companies', onDelete: 'CASCADE' });
+    User.hasMany(models.Candidate, { foreignKey: 'user_id', as: 'candidates', onDelete: 'CASCADE' });
+    User.hasMany(models.Interview, { foreignKey: 'user_id', as: 'interviews', onDelete: 'CASCADE' });
+  };
+
+  return User;
+};

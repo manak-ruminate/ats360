@@ -1,0 +1,9 @@
+/**
+ * Send a standardized JSON success response.
+ */
+const sendSuccess = (res, payload = {}, statusCode = 200) => res.status(statusCode).json({
+  success: true,
+  ...payload,
+});
+
+module.exports = { sendSuccess };

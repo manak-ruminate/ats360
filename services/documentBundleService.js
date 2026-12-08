@@ -1,0 +1,126 @@
+const fs = require('fs');
+const path = require('path');
+const AppError = require('../errors/AppError');
+const { dirFor, urlToPath } = require('../config/uploads');
+const { buildDocumentsPdf } = require('../utils/scanPdf');
+const {
+  Candidate,
+  CandidateDocument,
+  CandidateIdDocument,
+  CandidateEducation,
+  CandidateExperience,
+} = require('../models');
+
+const ID_LABEL = {
+  AADHAAR: 'Aadhaar Card',
+  PAN: 'PAN Card',
+  DRIVING_LICENSE: 'Driving Licence',
+  VOTER_ID: 'Voter ID',
+  OTHER: 'ID document',
+};
+const LEVEL_LABEL = {
+  '10TH': '10th', '12TH': '12th', ITI: 'ITI', DIPLOMA: 'Diploma', UG: 'UG', PG: 'PG', OTHER: 'Other',
+};
+
+const kindOf = url => (/\.pdf($|\?)/i.test(url) ? 'pdf' : 'image');
+
+const collect = async (candidateId, userId) => {
+  const base = await Candidate.findOne({
+    where: { id: candidateId, user_id: userId },
+    attributes: ['candidate_photo_url', 'cv_url'],
+    raw: true,
+  });
+  if (!base) return null;
+
+  const [passport, ids, edu, exp] = await Promise.all([
+    CandidateDocument.findOne({
+      where: { candidate_id: candidateId },
+      attributes: ['front_image_url', 'back_image_url'],
+      raw: true,
+    }),
+    CandidateIdDocument.findAll({
+      where: { candidate_id: candidateId },
+      attributes: ['id', 'doc_type', 'document_url', 'document_back_url'],
+      order: [['id', 'ASC']],
+      raw: true,
+    }),
+    CandidateEducation.findAll({
+      where: { candidate_id: candidateId },
+      attributes: ['id', 'level', 'course', 'document_url'],
+      order: [['id', 'ASC']],
+      raw: true,
+    }),
+    CandidateExperience.findAll({
+      where: { candidate_id: candidateId },
+      attributes: ['id', 'job_title', 'document_url'],
+      order: [['id', 'ASC']],
+      raw: true,
+    }),
+  ]);
+
+  const out = [];
+  const add = (key, group, label, url, page, title, extra = {}) => {
+    if (url) out.push({ key, group, label, url, type: kindOf(url), page, title, ...extra });
+  };
+
+  add('profile_photo', 'Profile', 'Profile photo', base.candidate_photo_url, 'profile', 'Profile photo', { compact: true });
+  add('cv', 'CV', 'CV / Resume', base.cv_url, 'cv', 'CV / Resume');
+  add('passport_front', 'Passport', 'Passport front page', passport?.front_image_url, 'passport', 'Passport');
+  add('passport_back', 'Passport', 'Passport back page', passport?.back_image_url, 'passport', 'Passport');
+
+  ids.forEach(d => {
+    const name = ID_LABEL[d.doc_type] || d.doc_type;
+    add(`id:${d.id}:front`, 'ID documents', `${name} - Front`, d.document_url, `id:${d.id}`, name);
+    add(`id:${d.id}:back`, 'ID documents', `${name} - Back`, d.document_back_url, `id:${d.id}`, name);
+  });
+  edu.forEach(d => {
+    const label = `${LEVEL_LABEL[d.level] || d.level}${d.course ? ` - ${d.course}` : ''}`;
+    add(`edu:${d.id}`, 'Education', label, d.document_url, `edu:${d.id}`, `Education: ${label}`);
+  });
+  exp.forEach(d => add(`exp:${d.id}`, 'Experience', d.job_title, d.document_url, `exp:${d.id}`, `Experience: ${d.job_title}`));
+
+  return out;
+};
+
+exports.listBundle = async (candidateId, userId) => {
+  const all = await collect(candidateId, userId);
+  if (!all) throw new AppError('Candidate not found', 404);
+  return all.map(({ key, group, label, url, type }) => ({ key, group, label, url, type }));
+};
+
+exports.downloadBundle = async (candidateId, userId, keys) => {
+  const all = await collect(candidateId, userId);
+  if (!all) throw new AppError('Candidate not found', 404);
+
+  const wanted = new Set(keys);
+  const chosen = all.filter(d => wanted.has(d.key));
+  if (!chosen.length) {
+    throw new AppError('Selected documents were not found', 400);
+  }
+
+  const pages = [];
+  const byPage = {};
+  chosen.forEach(d => {
+    if (!byPage[d.page]) {
+      byPage[d.page] = { title: d.title, compact: !!d.compact, files: [] };
+      pages.push(byPage[d.page]);
+    }
+    byPage[d.page].files.push({ path: urlToPath(d.url), type: d.type });
+  });
+
+  const dir = dirFor('passport_pdf');
+  fs.readdirSync(dir)
+    .filter(f => f.startsWith(`bundle_${candidateId}_`))
+    .forEach(f => fs.unlink(path.join(dir, f), () => {}));
+
+  const fileName = `bundle_${candidateId}_${Date.now()}.pdf`;
+  try {
+    const { pages: count, skipped } = await buildDocumentsPdf({ pages, outPath: path.join(dir, fileName) });
+    return { url: `/uploads/passports/${fileName}`, pages: count, skipped };
+  } catch (e) {
+    if (e.code === 'NO_PAGES') {
+      throw new AppError(e.message, 422, 'NO_PAGES');
+    }
+    throw e;
+  }
+};

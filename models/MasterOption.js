@@ -1,0 +1,28 @@
+module.exports = (sequelize, DataTypes) => {
+  const MasterOption = sequelize.define(
+    'MasterOption',
+    {
+      id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+      type: {
+        type: DataTypes.ENUM('COUNTRY', 'TRADE', 'LOCATION'),
+        allowNull: false,
+      },
+      name: { type: DataTypes.STRING(120), allowNull: false },
+      is_active: { type: DataTypes.TINYINT(1), defaultValue: 1 },
+    },
+    {
+      tableName: 'master_options',
+      timestamps: true,
+      createdAt: 'created_at',
+      updatedAt: 'update_at',
+      paranoid: true,
+      deletedAt: 'delete_at',
+      indexes: [
+        { unique: true, name: 'uq_type_name', fields: ['type', 'name'] },
+        { name: 'idx_master_options_active_delete', fields: ['is_active', 'delete_at', 'type', 'name'] },
+      ],
+    },
+  );
+
+  return MasterOption;
+};
