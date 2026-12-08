@@ -19,4 +19,22 @@ const buildPaginationMeta = (page, limit, total, countOnPage) => ({
   hasMore: (page - 1) * limit + countOnPage < total,
 });
 
-module.exports = { parsePagination, buildPaginationMeta };
+/**
+ * Filter and paginate an in-memory array using query.search, query.page, and query.limit.
+ */
+const paginateArray = (items, query = {}, matchFields = [], defaultLimit = 15) => {
+  const { page, limit, offset, search } = parsePagination(query, defaultLimit);
+  const needle = search.toLowerCase();
+
+  const filtered = needle
+    ? items.filter(item => matchFields.some(field => String(item[field] || '').toLowerCase().includes(needle)))
+    : items;
+
+  const data = filtered.slice(offset, offset + limit);
+  return {
+    data,
+    pagination: buildPaginationMeta(page, limit, filtered.length, data.length),
+  };
+};
+
+module.exports = { parsePagination, buildPaginationMeta, paginateArray };

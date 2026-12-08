@@ -32,7 +32,8 @@
 ## 3. Master Options
 
 ### `GET /api/options`
-**Auth:** Protected
+**Auth:** Protected  
+**Query:** `page` (default `1`), `limit` (default `50`), `search`, `type` (`COUNTRY` | `TRADE` | `LOCATION`)
 
 **Response `200 OK`:**
 ```json
@@ -42,6 +43,12 @@
     "countries": ["Bahrain", "Kuwait", "Malaysia", "Oman", "Qatar", "Saudi Arabia", "Singapore", "UAE"],
     "trades": ["Carpenter", "Civil Inspector", "Electrician"],
     "locations": ["Chennai", "Delhi", "Hyderabad", "Jaipur", "Kolkata", "Lucknow", "Mumbai", "Patna"]
+  },
+  "pagination": {
+    "page": 1,
+    "limit": 50,
+    "total": 14,
+    "hasMore": false
   }
 }
 ```
@@ -419,7 +426,7 @@
 
 ### Education
 
-- `GET /api/candidates/:candidateId/education` -> `200 OK`: `{ "success": true, "data": [ ... ] }`
+- `GET /api/candidates/:candidateId/education` (Query: `page` default `1`, `limit` default `15`, `search`) -> `200 OK`: `{ "success": true, "data": [ ... ], "pagination": { "page": 1, "limit": 15, "total": 1, "hasMore": false } }`
 - `POST /api/candidates/:candidateId/education` (`multipart/form-data`: `level` required [`10TH` | `12TH` | `ITI` | `DIPLOMA` | `UG` | `PG` | `OTHER`], `course`, `document` file) -> `201 Created`:
   ```json
   {
@@ -441,7 +448,7 @@
 
 ### Experience
 
-- `GET /api/candidates/:candidateId/experience` -> `200 OK`: `{ "success": true, "data": [ ... ] }`
+- `GET /api/candidates/:candidateId/experience` (Query: `page` default `1`, `limit` default `15`, `search`) -> `200 OK`: `{ "success": true, "data": [ ... ], "pagination": { "page": 1, "limit": 15, "total": 1, "hasMore": false } }`
 - `POST /api/candidates/:candidateId/experience` (`multipart/form-data`: `job_title` required, `country`, `experience_years`, `experience_months`, `document` file) -> `201 Created`:
   ```json
   {
@@ -465,7 +472,7 @@
 
 ### ID Documents
 
-- `GET /api/candidates/:candidateId/id-documents` -> `200 OK`: `{ "success": true, "data": [ ... ] }`
+- `GET /api/candidates/:candidateId/id-documents` (Query: `page` default `1`, `limit` default `15`, `search`) -> `200 OK`: `{ "success": true, "data": [ ... ], "pagination": { "page": 1, "limit": 15, "total": 1, "hasMore": false } }`
 - `POST /api/candidates/:candidateId/id-documents` (`multipart/form-data`: `doc_type` required [`AADHAAR` | `PAN` | `DRIVING_LICENSE` | `VOTER_ID` | `OTHER`], `doc_number`, `license_category`, `issue_date`, `expiry_date`, `issuing_authority`, `document` file, `document_back` file) -> `201 Created`:
   ```json
   {
@@ -664,7 +671,8 @@
 **Errors:** `400` (`Remarks are required when the offer is marked as not accepted`), `404` (`Interview attempt record not found`)
 
 ### `GET /api/candidates/:candidateId/interviews`
-**Auth:** Protected
+**Auth:** Protected  
+**Query:** `page` (default `1`), `limit` (default `15`), `search`
 
 **Response `200 OK`:**
 ```json
@@ -685,7 +693,13 @@
       "slot_location": "Delhi",
       "interview_date": "2026-12-15"
     }
-  ]
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 15,
+    "total": 1,
+    "hasMore": false
+  }
 }
 ```
 
@@ -706,7 +720,8 @@
 ## 9. Hirings & Deployment
 
 ### `GET /api/candidates/:candidateId/hirings`
-**Auth:** Protected
+**Auth:** Protected  
+**Query:** `page` (default `1`), `limit` (default `15`), `search`
 
 **Response `200 OK`:**
 ```json
@@ -740,7 +755,13 @@
       "company_name": "Al Futtaim Contracting",
       "company_code": "AFC"
     }
-  ]
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 15,
+    "total": 1,
+    "hasMore": false
+  }
 }
 ```
 **Errors:** `404` (`Candidate not found`)
@@ -849,7 +870,8 @@
 ```
 
 ### `GET /api/notifications`
-**Auth:** Protected
+**Auth:** Protected  
+**Query:** `page` (default `1`), `limit` (default `15`), `search`
 
 **Response `200 OK`:**
 ```json
@@ -869,7 +891,13 @@
     }
   ],
   "summary": { "high": 1, "medium": 0, "info": 0 },
-  "total_unread": 1
+  "total_unread": 1,
+  "pagination": {
+    "page": 1,
+    "limit": 15,
+    "total": 1,
+    "hasMore": false
+  }
 }
 ```
 
@@ -982,7 +1010,8 @@
 ## 12. Document Bundle
 
 ### `GET /api/candidates/:id/bundle`
-**Auth:** Protected
+**Auth:** Protected  
+**Query:** `page` (default `1`), `limit` (default `15`), `search`
 
 **Response `200 OK`:**
 ```json
@@ -1003,7 +1032,13 @@
       "url": "/uploads/passports/front_image_123.jpg",
       "type": "image"
     }
-  ]
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 15,
+    "total": 2,
+    "hasMore": false
+  }
 }
 ```
 **Errors:** `404` (`Candidate not found`)

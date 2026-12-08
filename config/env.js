@@ -6,16 +6,16 @@ const toInt = (value, fallback) => {
 };
 
 const env = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv: process.env.NODE_ENV || null,
   isProduction: process.env.NODE_ENV === 'production',
-  port: toInt(process.env.PORT, 5000),
-  corsOrigin: process.env.CORS_ORIGIN || '*',
+  port: toInt(process.env.PORT, null),
+  corsOrigin: process.env.CORS_ORIGIN || null,
   db: {
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: toInt(process.env.DB_PORT, 3306),
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || undefined,
-    name: process.env.DB_NAME || 'candidate360',
+    host: process.env.DB_HOST || null,
+    port: toInt(process.env.DB_PORT, null),
+    user: process.env.DB_USER || null,
+    password: process.env.DB_PASSWORD || null,
+    name: process.env.DB_NAME || null,
   },
   jwt: {
     get secret() {

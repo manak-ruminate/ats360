@@ -472,9 +472,25 @@ exports.updateInterviewAttempt = async (attemptId, userId, { status, remarks, of
   return updated;
 };
 
-exports.getCandidateInterviewHistory = async (candidateId, userId) => (
-  CandidateInterviewAttempt.findAll({
-    where: { candidate_id: candidateId },
+exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) => {
+  const { page, limit, offset, search } = parsePagination(query);
+
+  const where = { candidate_id: candidateId };
+  if (search) {
+    const like = `%${search}%`;
+    where[Op.or] = [
+      { status: { [Op.like]: like } },
+      { remarks: { [Op.like]: like } },
+      { '$interview.title$': { [Op.like]: like } },
+      { '$interview.country$': { [Op.like]: like } },
+      { '$interview.company.name$': { [Op.like]: like } },
+      { '$interview.company.code$': { [Op.like]: like } },
+      { '$slot.location$': { [Op.like]: like } },
+    ];
+  }
+
+  const { count: total, rows } = await CandidateInterviewAttempt.findAndCountAll({
+    where,
     attributes: {
       include: [
         [Sequelize.col('interview.title'), 'interview_title'],
@@ -503,13 +519,22 @@ exports.getCandidateInterviewHistory = async (candidateId, userId) => (
       },
       { model: InterviewSlot, as: 'slot', attributes: [], required: false },
     ],
+    subQuery: false,
+    distinct: true,
     order: [
       [Sequelize.col('interview.interview_date'), 'DESC'],
       ['id', 'DESC'],
     ],
+    limit,
+    offset,
     raw: true,
-  })
-);
+  });
+
+  return {
+    data: rows,
+    pagination: buildPaginationMeta(page, limit, total, rows.length),
+  };
+};
 
 exports.deleteInterview = async (id, userId) => {
   await sequelize.transaction(async transaction => {

@@ -36,11 +36,12 @@ exports.updateInterviewAttempt = asyncHandler(async (req, res) => {
 });
 
 exports.getCandidateInterviewHistory = asyncHandler(async (req, res) => {
-  const data = await interviewService.getCandidateInterviewHistory(
+  const result = await interviewService.getCandidateInterviewHistory(
     req.params.candidateId,
     req.user.id,
+    req.query,
   );
-  return sendSuccess(res, { data });
+  return sendSuccess(res, result);
 });
 
 exports.deleteInterview = asyncHandler(async (req, res) => {

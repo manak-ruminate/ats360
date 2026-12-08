@@ -3,8 +3,8 @@ const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 
 exports.getCandidateHirings = asyncHandler(async (req, res) => {
-  const data = await hiringService.getCandidateHirings(req.params.candidateId, req.user.id);
-  return sendSuccess(res, { data });
+  const result = await hiringService.getCandidateHirings(req.params.candidateId, req.user.id, req.query);
+  return sendSuccess(res, result);
 });
 
 exports.createCandidateHiring = asyncHandler(async (req, res) => {

@@ -3,6 +3,7 @@ const path = require('path');
 const AppError = require('../errors/AppError');
 const { dirFor, urlToPath } = require('../config/uploads');
 const { buildDocumentsPdf } = require('../utils/scanPdf');
+const { paginateArray } = require('../utils/pagination');
 const {
   Candidate,
   CandidateDocument,
@@ -82,10 +83,11 @@ const collect = async (candidateId, userId) => {
   return out;
 };
 
-exports.listBundle = async (candidateId, userId) => {
+exports.listBundle = async (candidateId, userId, query = {}) => {
   const all = await collect(candidateId, userId);
   if (!all) throw new AppError('Candidate not found', 404);
-  return all.map(({ key, group, label, url, type }) => ({ key, group, label, url, type }));
+  const formatted = all.map(({ key, group, label, url, type }) => ({ key, group, label, url, type }));
+  return paginateArray(formatted, query, ['group', 'label', 'type', 'key']);
 };
 
 exports.downloadBundle = async (candidateId, userId, keys) => {

@@ -1,12 +1,14 @@
 const AppError = require('../errors/AppError');
 const { fieldFileUrl } = require('../config/uploads');
 const { toBool } = require('../utils/sanitize');
+const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const {
   Candidate,
   CandidateHiring,
   CandidateInterviewAttempt,
   Interview,
   Company,
+  Op,
   Sequelize,
 } = require('../models');
 
@@ -46,7 +48,7 @@ const findHiringDetail = id => CandidateHiring.findOne({
   raw: true,
 });
 
-exports.getCandidateHirings = async (candidateId, userId) => {
+exports.getCandidateHirings = async (candidateId, userId, query = {}) => {
   const candidate = await Candidate.findOne({
     where: { id: candidateId, user_id: userId },
     attributes: ['id'],
@@ -55,8 +57,24 @@ exports.getCandidateHirings = async (candidateId, userId) => {
     throw new AppError('Candidate not found', 404);
   }
 
-  return CandidateHiring.findAll({
-    where: { candidate_id: candidateId },
+  const { page, limit, offset, search } = parsePagination(query);
+  const where = { candidate_id: candidateId };
+  if (search) {
+    const like = `%${search}%`;
+    where[Op.or] = [
+      { currency: { [Op.like]: like } },
+      { gamca_status: { [Op.like]: like } },
+      { duty_hours: { [Op.like]: like } },
+      { remarks: { [Op.like]: like } },
+      { '$attempt.interview.title$': { [Op.like]: like } },
+      { '$attempt.interview.country$': { [Op.like]: like } },
+      { '$attempt.interview.company.name$': { [Op.like]: like } },
+      { '$attempt.interview.company.code$': { [Op.like]: like } },
+    ];
+  }
+
+  const { count: total, rows } = await CandidateHiring.findAndCountAll({
+    where,
     attributes: HIRING_ATTRS,
     include: [
       {
@@ -76,12 +94,21 @@ exports.getCandidateHirings = async (candidateId, userId) => {
         ],
       },
     ],
+    subQuery: false,
+    distinct: true,
     order: [
       ['hiring_date', 'DESC'],
       ['id', 'DESC'],
     ],
+    limit,
+    offset,
     raw: true,
   });
+
+  return {
+    data: rows,
+    pagination: buildPaginationMeta(page, limit, total, rows.length),
+  };
 };
 
 exports.createCandidateHiring = async (candidateId, userId, body, files = {}) => {

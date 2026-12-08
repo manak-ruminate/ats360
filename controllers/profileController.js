@@ -4,8 +4,8 @@ const { sendSuccess } = require('../utils/response');
 
 const makeProfileHandlers = kind => ({
   list: asyncHandler(async (req, res) => {
-    const data = await profileService.listEntries(kind, req.params.candidateId, req.user.id);
-    return sendSuccess(res, { data });
+    const result = await profileService.listEntries(kind, req.params.candidateId, req.user.id, req.query);
+    return sendSuccess(res, result);
   }),
 
   create: asyncHandler(async (req, res) => {

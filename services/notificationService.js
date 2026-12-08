@@ -1,3 +1,4 @@
+const { paginateArray } = require('../utils/pagination');
 const {
   Candidate,
   CandidateDocument,
@@ -31,7 +32,7 @@ const alert = (id, type, severity, icon, color, title, subtitle, tag, entity) =>
   entity: entity || null,
 });
 
-exports.getNotifications = async userId => {
+exports.getNotifications = async (userId, query = {}) => {
   const [passports, noConsent, drives, pendingResults, hirings, noHiring, fresh] = await Promise.all([
     Candidate.findAll({
       where: {
@@ -272,9 +273,12 @@ exports.getNotifications = async userId => {
   const summary = { high: 0, medium: 0, info: 0 };
   items.forEach(i => { summary[i.severity] += 1; });
 
+  const { data, pagination } = paginateArray(items, query, ['title', 'subtitle', 'type', 'severity', 'tag']);
+
   return {
-    data: items,
+    data,
     summary,
     total_unread: summary.high + summary.medium,
+    pagination,
   };
 };
