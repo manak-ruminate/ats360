@@ -21,12 +21,12 @@ exports.listAgents = async (userId, query) => {
     attributes: {
       include: [
         [
-          sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.delete_at IS NULL)'),
+          sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL)'),
           'candidate_count',
         ],
         [
           sequelize.literal(
-            "(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.delete_at IS NULL AND c.current_status IN ('SELECTED', 'DEPLOYED'))",
+            "(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND c.current_status IN ('SELECTED', 'DEPLOYED'))",
           ),
           'selected_count',
         ],

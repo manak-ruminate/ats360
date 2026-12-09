@@ -55,7 +55,7 @@ const assignCandidates = async (transaction, userId, interviewId, slotId, candid
     if (!candidate) continue;
 
     await CandidateInterviewAttempt.destroy({
-      where: { candidate_id: candidateId, delete_at: { [Op.ne]: null } },
+      where: { candidate_id: candidateId, deleted_at: { [Op.ne]: null } },
       force: true,
       paranoid: false,
       transaction,
@@ -115,7 +115,7 @@ exports.listInterviews = async (userId, query) => {
       { country: { [Op.like]: like } },
       { '$company.name$': { [Op.like]: like } },
       sequelize.literal(
-        `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.delete_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
+        `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.deleted_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
       ),
     ];
   }
@@ -287,7 +287,7 @@ exports.createInterview = async (userId, { company_id, country, title, slots }) 
         where: {
           user_id: userId,
           interview_date: { [Op.in]: dates },
-          delete_at: { [Op.ne]: null },
+          deleted_at: { [Op.ne]: null },
         },
         force: true,
         paranoid: false,

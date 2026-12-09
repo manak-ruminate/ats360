@@ -20,12 +20,12 @@ exports.listCompanies = async (userId, query) => {
     attributes: {
       include: [
         [
-          sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.delete_at IS NULL)'),
+          sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.deleted_at IS NULL)'),
           'drive_count',
         ],
         [
           sequelize.literal(
-            "(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.delete_at IS NULL AND cia.delete_at IS NULL AND cia.status = 'SELECTED')",
+            "(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.deleted_at IS NULL AND cia.deleted_at IS NULL AND cia.status = 'SELECTED')",
           ),
           'selected_count',
         ],

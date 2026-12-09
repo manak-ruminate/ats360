@@ -37,13 +37,13 @@ module.exports = (sequelize, DataTypes) => {
       tableName: 'candidate_documents',
       timestamps: true,
       createdAt: false,
-      updatedAt: 'update_at',
+      updatedAt: 'updated_at',
       paranoid: true,
-      deletedAt: 'delete_at',
+      deletedAt: 'deleted_at',
       indexes: [
         { name: 'idx_cand_docs_passport_number', fields: ['passport_number'] },
         { name: 'idx_cand_docs_passport_expiry', fields: ['passport_expiry'] },
-        { name: 'idx_cand_docs_delete_at', fields: ['delete_at'] },
+        { name: 'idx_cand_docs_delete_at', fields: ['deleted_at'] },
       ],
     },
   );

@@ -12,13 +12,13 @@ module.exports = (sequelize, DataTypes) => {
       tableName: 'interview_slots',
       timestamps: true,
       createdAt: 'created_at',
-      updatedAt: 'update_at',
+      updatedAt: 'updated_at',
       paranoid: true,
-      deletedAt: 'delete_at',
+      deletedAt: 'deleted_at',
       indexes: [
         { unique: true, name: 'uq_user_date', fields: ['user_id', 'interview_date'] },
-        { name: 'idx_slots_interview_delete_date', fields: ['interview_id', 'delete_at', 'interview_date'] },
-        { name: 'idx_slots_user_location_delete', fields: ['user_id', 'location', 'delete_at'] },
+        { name: 'idx_slots_interview_delete_date', fields: ['interview_id', 'deleted_at', 'interview_date'] },
+        { name: 'idx_slots_user_location_delete', fields: ['user_id', 'location', 'deleted_at'] },
       ],
     },
   );

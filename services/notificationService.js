@@ -161,7 +161,7 @@ exports.getNotifications = async (userId, query = {}) => {
         user_id: userId,
         current_status: 'SELECTED',
         [Op.and]: [
-          sequelize.literal('NOT EXISTS (SELECT 1 FROM candidate_hirings ch WHERE ch.candidate_id = Candidate.id AND ch.delete_at IS NULL)'),
+          sequelize.literal('NOT EXISTS (SELECT 1 FROM candidate_hirings ch WHERE ch.candidate_id = Candidate.id AND ch.deleted_at IS NULL)'),
         ],
       },
       attributes: ['id', 'full_name', 'candidate_code'],

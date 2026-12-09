@@ -39,9 +39,9 @@ exports.globalSearch = async (userId, rawQuery) => {
           { '$documents.aadhaar_number$': { [Op.like]: like } },
           { '$documents.driving_license_no$': { [Op.like]: like } },
           { '$agent.name$': { [Op.like]: like } },
-          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_id_documents x WHERE x.candidate_id = Candidate.id AND x.delete_at IS NULL AND x.doc_number LIKE ${escLike})`),
-          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_experiences x WHERE x.candidate_id = Candidate.id AND x.delete_at IS NULL AND x.job_title LIKE ${escLike})`),
-          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_education x WHERE x.candidate_id = Candidate.id AND x.delete_at IS NULL AND x.course LIKE ${escLike})`),
+          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_id_documents x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.doc_number LIKE ${escLike})`),
+          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_experiences x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.job_title LIKE ${escLike})`),
+          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_education x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.course LIKE ${escLike})`),
         ],
       },
       attributes: [
@@ -83,7 +83,7 @@ exports.globalSearch = async (userId, rawQuery) => {
         'channel_type',
         'photo_url',
         [
-          sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.delete_at IS NULL)'),
+          sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL)'),
           'candidate_count',
         ],
       ],
@@ -108,7 +108,7 @@ exports.globalSearch = async (userId, rawQuery) => {
         'code',
         'country',
         [
-          sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.delete_at IS NULL)'),
+          sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.deleted_at IS NULL)'),
           'drive_count',
         ],
       ],
@@ -134,7 +134,7 @@ exports.globalSearch = async (userId, rawQuery) => {
         [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
         [Sequelize.col('company.name'), 'company_name'],
         [
-          sequelize.literal('(SELECT COUNT(*) FROM candidate_interview_attempts x WHERE x.interview_id = Interview.id AND x.delete_at IS NULL)'),
+          sequelize.literal('(SELECT COUNT(*) FROM candidate_interview_attempts x WHERE x.interview_id = Interview.id AND x.deleted_at IS NULL)'),
           'assigned',
         ],
       ],

@@ -42,5 +42,5 @@ exports.getOptions = async (query = {}) => {
 };
 
 exports.createOption = async ({ type, name }) => {
-  await MasterOption.upsert({ type, name, is_active: 1, delete_at: null });
+  await MasterOption.upsert({ type, name, is_active: 1, deleted_at: null });
 };

@@ -29,13 +29,13 @@ module.exports = (sequelize, DataTypes) => {
       tableName: 'candidate_hirings',
       timestamps: true,
       createdAt: 'created_at',
-      updatedAt: 'update_at',
+      updatedAt: 'updated_at',
       paranoid: true,
-      deletedAt: 'delete_at',
+      deletedAt: 'deleted_at',
       indexes: [
-        { name: 'idx_hirings_candidate_delete_date', fields: ['candidate_id', 'delete_at', 'hiring_date'] },
-        { name: 'idx_hirings_attempt_delete', fields: ['interview_attempt_id', 'delete_at'] },
-        { name: 'idx_hirings_gamca_delete', fields: ['gamca_status', 'delete_at'] },
+        { name: 'idx_hirings_candidate_delete_date', fields: ['candidate_id', 'deleted_at', 'hiring_date'] },
+        { name: 'idx_hirings_attempt_delete', fields: ['interview_attempt_id', 'deleted_at'] },
+        { name: 'idx_hirings_gamca_delete', fields: ['gamca_status', 'deleted_at'] },
       ],
     },
   );

@@ -12,11 +12,11 @@ module.exports = (sequelize, DataTypes) => {
       tableName: 'users',
       timestamps: true,
       createdAt: 'created_at',
-      updatedAt: 'update_at',
+      updatedAt: 'updated_at',
       paranoid: true,
-      deletedAt: 'delete_at',
+      deletedAt: 'deleted_at',
       indexes: [
-        { name: 'idx_users_email_delete', fields: ['email', 'delete_at'] },
+        { name: 'idx_users_email_delete', fields: ['email', 'deleted_at'] },
       ],
     },
   );
