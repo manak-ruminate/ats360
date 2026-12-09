@@ -9,7 +9,7 @@ const router = express.Router();
 
 router.use(protect);
 router.get('/', getAgents);
-router.post('/', agentUpload, validate(validateCreateAgent), createAgent);
+router.post('/add', agentUpload, validate(validateCreateAgent), createAgent);
 router.put('/update/:id', agentUpload, updateAgent);
 router.delete('/delete/:id', deleteAgent);
 

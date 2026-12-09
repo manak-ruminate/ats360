@@ -1,7 +1,8 @@
 const mysql = require('mysql2/promise');
 const app = require('./app');
 const { env, validateEnv } = require('./config/env');
-const { sequelize } = require('./models');
+const { runPendingMigrations } = require('./config/runMigrations');
+const { sequelize, Sequelize } = require('./models');
 
 const ensureDatabase = async () => {
   const conn = await mysql.createConnection({
@@ -24,6 +25,7 @@ const start = async () => {
   validateEnv();
   await ensureDatabase();
   await sequelize.authenticate();
+  await runPendingMigrations(sequelize, Sequelize);
   console.log(`MySQL connected via Sequelize (${env.db.name})`);
 
   const server = app.listen(env.port, '0.0.0.0', () => {

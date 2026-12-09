@@ -29,7 +29,9 @@ module.exports = {
 
       if (!cols.update_at) {
         if (cols.updated_at) {
-          await queryInterface.renameColumn(table, 'updated_at', 'update_at');
+          await queryInterface.sequelize.query(
+            `ALTER TABLE \`${table}\` CHANGE COLUMN \`updated_at\` \`update_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`,
+          );
         } else {
           await queryInterface.addColumn(table, 'update_at', {
             type: Sequelize.DATE,
@@ -59,7 +61,9 @@ module.exports = {
 
       if (cols.update_at) {
         if (TABLES_WITH_UPDATED_AT.has(table) && !cols.updated_at) {
-          await queryInterface.renameColumn(table, 'update_at', 'updated_at');
+          await queryInterface.sequelize.query(
+            `ALTER TABLE \`${table}\` CHANGE COLUMN \`update_at\` \`updated_at\` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`,
+          );
         } else if (!TABLES_WITH_UPDATED_AT.has(table)) {
           await queryInterface.removeColumn(table, 'update_at');
         }

@@ -16,7 +16,7 @@ const router = express.Router();
 
 router.get('/interviews', protect, getInterviews);
 router.get('/interviews/:id', protect, getInterviewById);
-router.post('/interviews', protect, validate(validateCreateInterview), createInterview);
+router.post('/interviews/add', protect, validate(validateCreateInterview), createInterview);
 router.post('/interviews/:id/candidates', protect, assignCandidatesToInterview);
 router.put('/interviews/attempts/:attemptId', protect, updateInterviewAttempt);
 router.get('/candidates/:candidateId/interviews', protect, getCandidateInterviewHistory);
