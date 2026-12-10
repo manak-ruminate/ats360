@@ -8,8 +8,9 @@ const router = express.Router();
 
 router.use(protect);
 router.get('/:id/bundle', listBundle);
-// router.post('/:id/bundle/pdf', validate(validateDownloadBundle), downloadBundle);
-router.get('generate-pdf/:id/', validate(validateGenerateBundle), generateBundlePdf);
+router.post('/:id/bundle/pdf', validate(validateDownloadBundle), downloadBundle);
+router.get('/generate-pdf/:id', validate(validateGenerateBundle), generateBundlePdf);
+router.post('/generate-pdf/:id', validate(validateGenerateBundle), generateBundlePdf);
 // router.post('/:id/bundle/generate', validate(validateGenerateBundle), generateBundlePdf);
 
 module.exports = router;

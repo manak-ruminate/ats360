@@ -81,6 +81,57 @@ const anyUploadAsMap = (req, res, next) => {
   });
 };
 
+const tmpChunkDir = path.join(ROOT, 'videos/.tmp');
+fs.mkdirSync(tmpChunkDir, { recursive: true });
+const chunkMulter = multer({
+  dest: tmpChunkDir,
+  limits: {
+    fileSize: env.upload.maxFileSizeMb * 1024 * 1024,
+  },
+});
+
+const chunkUpload = (req, res, next) => {
+  if (req.is('application/octet-stream')) {
+    const chunks = [];
+    let total = 0;
+    let aborted = false;
+    const maxBytes = env.upload.maxFileSizeMb * 1024 * 1024;
+    req.on('data', buf => {
+      if (aborted) return;
+      total += buf.length;
+      if (total > maxBytes) {
+        aborted = true;
+        return next(Object.assign(new Error('File too large'), { statusCode: 400 }));
+      }
+      chunks.push(buf);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      req.rawChunkBuffer = Buffer.concat(chunks);
+      req.files = {};
+      next();
+    });
+    req.on('error', err => {
+      if (aborted) return;
+      aborted = true;
+      next(err);
+    });
+    return;
+  }
+
+  chunkMulter.any()(req, res, err => {
+    if (err) return next(err);
+    const map = {};
+    if (Array.isArray(req.files)) {
+      req.files.forEach(file => {
+        (map[file.fieldname] = map[file.fieldname] || []).push(file);
+      });
+    }
+    req.files = map;
+    return next();
+  });
+};
+
 const agentUpload = upload.single('photo');
 
 const candidateUpload = anyUploadAsMap;
@@ -108,4 +159,5 @@ module.exports = {
   candidateUpload,
   hiringUpload,
   entryUpload,
+  chunkUpload,
 };

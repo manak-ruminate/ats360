@@ -1,4 +1,5 @@
 const candidateService = require('../services/candidateService');
+const videoUploadService = require('../services/videoUploadService');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 
@@ -36,4 +37,34 @@ exports.updateCandidateDocuments = asyncHandler(async (req, res) => {
 exports.deleteCandidate = asyncHandler(async (req, res) => {
   const id = await candidateService.deleteCandidate(req.params.id, req.user.id);
   return sendSuccess(res, { message: 'Candidate deleted successfully', id });
+});
+
+exports.uploadVideoChunk = asyncHandler(async (req, res) => {
+  const data = await videoUploadService.uploadVideoChunk({
+    userId: req.user.id,
+    candidateId: req.params.id || req.body?.candidate_id || req.query?.candidate_id || null,
+    body: req.body,
+    query: req.query,
+    files: req.files,
+    rawBuffer: req.rawChunkBuffer || null,
+  });
+  return sendSuccess(res, {
+    message: data.completed ? 'Video uploaded successfully' : 'Chunk uploaded successfully',
+    data,
+  });
+});
+
+exports.completeVideoUpload = asyncHandler(async (req, res) => {
+  const data = await videoUploadService.completeVideoUpload({
+    userId: req.user.id,
+    candidateId: req.params.id || req.body?.candidate_id || req.query?.candidate_id || null,
+    body: req.body,
+    query: req.query,
+  });
+  return sendSuccess(res, { message: 'Video uploaded successfully', data });
+});
+
+exports.getVideoUploadStatus = asyncHandler(async (req, res) => {
+  const data = await videoUploadService.getVideoUploadStatus(req.query);
+  return sendSuccess(res, { data });
 });

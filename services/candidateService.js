@@ -27,6 +27,13 @@ const PASSPORT_FIELDS = [
   'place_of_issue', 'file_number', 'father_name', 'mother_name', 'address',
 ];
 
+const sanitizeVideoUrl = raw => {
+  const val = nz(raw);
+  if (!val || !val.startsWith('/uploads/videos/')) return null;
+  const resolved = urlToPath(val);
+  return resolved && fs.existsSync(resolved) ? val : null;
+};
+
 const makePassportPdf = async (candidateId, frontPath, backPath) => {
   try {
     if (!frontPath && !backPath) return null;
@@ -244,7 +251,7 @@ exports.createCandidate = async (userId, body, files = {}) => {
         source_type: nz(body.source_type) || 'DIRECT',
         agent_id: body.agent_id ? Number(body.agent_id) : null,
         candidate_photo_url: fieldFileUrl(files, 'candidate_photo'),
-        consent_video_url: fieldFileUrl(files, 'consent_video'),
+        consent_video_url: fieldFileUrl(files, 'consent_video', sanitizeVideoUrl(body.consent_video_url)),
         cv_url: fieldFileUrl(files, 'cv_document'),
       },
       { transaction },
@@ -324,7 +331,11 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     target_country: body.target_country !== undefined ? nz(body.target_country) : cur.target_country,
     profession_applied: body.profession_applied !== undefined ? nz(body.profession_applied) : cur.profession_applied,
     candidate_photo_url: fieldFileUrl(files, 'candidate_photo', cur.candidate_photo_url),
-    consent_video_url: fieldFileUrl(files, 'consent_video', cur.consent_video_url),
+    consent_video_url: fieldFileUrl(
+      files,
+      'consent_video',
+      sanitizeVideoUrl(body.consent_video_url) || cur.consent_video_url,
+    ),
     cv_url: fieldFileUrl(files, 'cv_document', cur.cv_url),
   });
 
