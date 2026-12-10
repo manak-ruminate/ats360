@@ -19,6 +19,7 @@ const {
   sequelize,
 } = require('../models');
 const interviewService = require('./interviewService');
+const profileService = require('./profileService');
 
 const PASSPORT_FIELDS = [
   'passport_number', 'passport_category', 'surname', 'given_names', 'nationality',
@@ -99,6 +100,73 @@ exports.listCandidates = async (userId, query) => {
   };
 };
 
+const normalizeDateFilter = raw => {
+  const trimmed = nz(raw);
+  if (!trimmed || ['all', 'null', 'undefined'].includes(trimmed.toLowerCase())) {
+    return null;
+  }
+  const part = trimmed.split('T')[0];
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(part);
+  if (!m) {
+    throw new AppError('Invalid date format. Use YYYY-MM-DD', 400);
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    throw new AppError('Invalid date', 400);
+  }
+  return `${m[1]}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+exports.listCandidatesView = async (userId, query = {}) => {
+  const { page, limit, offset, search } = parsePagination(query);
+  const day = normalizeDateFilter(query.date);
+  const where = { user_id: userId };
+
+  if (day) {
+    where[Op.and] = [
+      Sequelize.where(Sequelize.fn('DATE', Sequelize.col('Candidate.created_at')), day),
+    ];
+  }
+
+  if (search) {
+    const like = `%${search}%`;
+    where[Op.or] = [
+      { full_name: { [Op.like]: like } },
+      { candidate_code: { [Op.like]: like } },
+      { '$documents.passport_number$': { [Op.like]: like } },
+    ];
+  }
+
+  const { count: total, rows } = await Candidate.findAndCountAll({
+    where,
+    include: [
+      { model: CandidateDocument, as: 'documents', attributes: [], required: false },
+    ],
+    attributes: [
+      'id',
+      'candidate_code',
+      'full_name',
+      'candidate_photo_url',
+      'created_at',
+      [Sequelize.col('documents.passport_number'), 'passport_number'],
+    ],
+    subQuery: false,
+    distinct: true,
+    order: [['id', 'DESC']],
+    limit,
+    offset,
+    raw: true,
+  });
+
+  return {
+    data: rows,
+    pagination: buildPaginationMeta(page, limit, total, rows.length),
+  };
+};
+
 exports.getCandidateById = async (id, userId) => {
   const owned = await Candidate.findOne({ where: { id, user_id: userId }, attributes: ['id'] });
   if (!owned) {
@@ -158,6 +226,10 @@ exports.createCandidate = async (userId, body, files = {}) => {
     }
   }
 
+  const bulkSections = profileService.parseBulkSections(body);
+  profileService.prepareAllBulkPayloads(0, bulkSections, files);
+
+  let bulkCreated = null;
   const candidateId = await sequelize.transaction(async transaction => {
     const created = await Candidate.create(
       {
@@ -205,14 +277,18 @@ exports.createCandidate = async (userId, body, files = {}) => {
       { transaction },
     );
 
+    if (bulkSections.education?.length || bulkSections.experience?.length || bulkSections.idDocuments?.length) {
+      bulkCreated = await profileService.insertBulkSections(transaction, created.id, bulkSections, files);
+    }
+
     return created.id;
   });
 
-  try {
-    await interviewService.assignCandidateToTodaysInterview(userId, candidateId, nz(body.target_country));
-  } catch (err) {
-    console.error('Auto-assign to today interview failed:', err.message);
-  }
+  // try {
+  //   // await interviewService.assignCandidateToTodaysInterview(userId, candidateId, nz(body.target_country));
+  // } catch (err) {
+  //   console.error('Auto-assign to today interview failed:', err.message);
+  // }
 
   const pdfUrl = await makePassportPdf(
     candidateId,
@@ -226,7 +302,8 @@ exports.createCandidate = async (userId, body, files = {}) => {
     );
   }
 
-  return loadProfile(candidateId);
+  const profile = await loadProfile(candidateId);
+  return bulkCreated ? { ...profile, ...bulkCreated } : profile;
 };
 
 exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
@@ -282,7 +359,7 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     );
     if (pdfUrl) {
       await doc.update({ passport_pdf_url: pdfUrl });
-      if (oldPdf) fs.unlink(oldPdf, () => {});
+      if (oldPdf) fs.unlink(oldPdf, () => { });
     }
   }
 

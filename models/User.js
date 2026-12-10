@@ -7,6 +7,7 @@ module.exports = (sequelize, DataTypes) => {
       email: { type: DataTypes.STRING(150), allowNull: false, unique: true },
       password_hash: { type: DataTypes.STRING(255), allowNull: false },
       role: { type: DataTypes.STRING(50), defaultValue: 'admin' },
+      role_id: { type: DataTypes.INTEGER, allowNull: true },
     },
     {
       tableName: 'users',
@@ -22,6 +23,7 @@ module.exports = (sequelize, DataTypes) => {
   );
 
   User.associate = models => {
+    User.belongsTo(models.Role, { foreignKey: 'role_id', as: 'roleInfo', onDelete: 'SET NULL' });
     User.hasMany(models.Agent, { foreignKey: 'user_id', as: 'agents', onDelete: 'CASCADE' });
     User.hasMany(models.Company, { foreignKey: 'user_id', as: 'companies', onDelete: 'CASCADE' });
     User.hasMany(models.Candidate, { foreignKey: 'user_id', as: 'candidates', onDelete: 'CASCADE' });

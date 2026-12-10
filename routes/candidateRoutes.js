@@ -5,6 +5,7 @@ const { validate } = require('../middleware/validateMiddleware');
 const { validateCreateCandidate } = require('../validators/candidateValidator');
 const {
   getCandidates,
+  getCandidatesView,
   getCandidateById,
   createCandidate,
   updateCandidateDocuments,
@@ -15,6 +16,7 @@ const router = express.Router();
 
 router.use(protect);
 router.get('/', getCandidates);
+router.get('/view', getCandidatesView);
 router.get('/profile/:id', getCandidateById);
 router.post('/add', candidateUpload, validate(validateCreateCandidate), createCandidate);
 router.put('/update/:id', candidateUpload, updateCandidateDocuments);

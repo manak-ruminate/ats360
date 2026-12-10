@@ -31,6 +31,9 @@ const start = async () => {
   const server = app.listen(env.port, '0.0.0.0', () => {
     console.log(`Candidate360 API running on http://localhost:${env.port} [${env.nodeEnv}]`);
   });
+  server.requestTimeout = 10 * 60 * 1000;
+  server.keepAliveTimeout = 65 * 1000;
+  server.headersTimeout = 66 * 1000;
 
   const shutdown = signal => {
     console.log(`${signal} received, shutting down gracefully...`);

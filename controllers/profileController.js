@@ -19,6 +19,17 @@ const makeProfileHandlers = kind => ({
     return sendSuccess(res, { data }, 201);
   }),
 
+  createBulk: asyncHandler(async (req, res) => {
+    const data = await profileService.createBulkEntries(
+      kind,
+      req.params.candidateId,
+      req.user.id,
+      req.body,
+      req.files,
+    );
+    return sendSuccess(res, { data }, 201);
+  }),
+
   update: asyncHandler(async (req, res) => {
     const data = await profileService.updateEntry(
       kind,
@@ -39,3 +50,13 @@ const makeProfileHandlers = kind => ({
 exports.education = makeProfileHandlers('education');
 exports.experience = makeProfileHandlers('experience');
 exports.idDocuments = makeProfileHandlers('idDocuments');
+
+exports.createBulkProfile = asyncHandler(async (req, res) => {
+  const data = await profileService.createBulkProfile(
+    req.params.candidateId,
+    req.user.id,
+    req.body,
+    req.files,
+  );
+  return sendSuccess(res, { data }, 201);
+});

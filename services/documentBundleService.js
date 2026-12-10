@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const AppError = require('../errors/AppError');
 const { dirFor, urlToPath } = require('../config/uploads');
-const { buildDocumentsPdf } = require('../utils/scanPdf');
+const { buildDocumentsPdf, buildDocumentsPdfBuffer } = require('../utils/scanPdf');
 const { paginateArray } = require('../utils/pagination');
 const {
   Candidate,
@@ -90,14 +90,19 @@ exports.listBundle = async (candidateId, userId, query = {}) => {
   return paginateArray(formatted, query, ['group', 'label', 'type', 'key']);
 };
 
-exports.downloadBundle = async (candidateId, userId, keys) => {
+const buildPagesForKeys = async (candidateId, userId, keys) => {
   const all = await collect(candidateId, userId);
   if (!all) throw new AppError('Candidate not found', 404);
 
-  const wanted = new Set(keys);
-  const chosen = all.filter(d => wanted.has(d.key));
-  if (!chosen.length) {
-    throw new AppError('Selected documents were not found', 400);
+  let chosen = all;
+  if (Array.isArray(keys)) {
+    const wanted = new Set(keys);
+    chosen = all.filter(d => wanted.has(d.key));
+    if (!chosen.length) {
+      throw new AppError('Selected documents were not found', 400);
+    }
+  } else if (!chosen.length) {
+    throw new AppError('No documents found for candidate', 400);
   }
 
   const pages = [];
@@ -110,6 +115,12 @@ exports.downloadBundle = async (candidateId, userId, keys) => {
     byPage[d.page].files.push({ path: urlToPath(d.url), type: d.type });
   });
 
+  return pages;
+};
+
+exports.downloadBundle = async (candidateId, userId, keys) => {
+  const pages = await buildPagesForKeys(candidateId, userId, keys);
+
   const dir = dirFor('passport_pdf');
   fs.readdirSync(dir)
     .filter(f => f.startsWith(`bundle_${candidateId}_`))
@@ -119,6 +130,24 @@ exports.downloadBundle = async (candidateId, userId, keys) => {
   try {
     const { pages: count, skipped } = await buildDocumentsPdf({ pages, outPath: path.join(dir, fileName) });
     return { url: `/uploads/passports/${fileName}`, pages: count, skipped };
+  } catch (e) {
+    if (e.code === 'NO_PAGES') {
+      throw new AppError(e.message, 422, 'NO_PAGES');
+    }
+    throw e;
+  }
+};
+
+exports.generateBundlePdfBuffer = async (candidateId, userId, keys) => {
+  const pages = await buildPagesForKeys(candidateId, userId, keys);
+  try {
+    const { buffer, pages: count, skipped } = await buildDocumentsPdfBuffer({ pages });
+    return {
+      buffer,
+      filename: `candidate_${candidateId}_bundle.pdf`,
+      pages: count,
+      skipped,
+    };
   } catch (e) {
     if (e.code === 'NO_PAGES') {
       throw new AppError(e.message, 422, 'NO_PAGES');

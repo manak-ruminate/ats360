@@ -12,7 +12,7 @@ const PDFLib = require('pdf-lib');
 const A4 = { w: 595.28, h: 841.89 }; // points
 const MARGIN = 40;
 const GAP = 24;
-const SCAN_MODE = 'color'; // 'color' = bright "auto" scan, 'gray' = black & white photocopy look
+const SCAN_MODE = 'color';
 
 // Straighten, whiten the paper, boost contrast, sharpen text
 const enhance = async filePath => {
@@ -61,7 +61,7 @@ exports.buildScannedPassportPdf = async ({ frontPath, backPath, outPath }) => {
   return outPath;
 };
 
-exports.buildDocumentsPdf = async ({ pages, outPath }) => {
+const buildDocumentsPdfBuffer = async ({ pages }) => {
   const { PDFDocument: LibDoc, StandardFonts, rgb } = PDFLib;
   const out = await LibDoc.create();
   const font = await out.embedFont(StandardFonts.Helvetica);
@@ -114,6 +114,14 @@ exports.buildDocumentsPdf = async ({ pages, outPath }) => {
   if (!out.getPageCount()) {
     throw Object.assign(new Error('None of the selected files could be read'), { code: 'NO_PAGES' });
   }
-  fs.writeFileSync(outPath, await out.save());
-  return { pages: out.getPageCount(), skipped };
+  const bytes = await out.save();
+  return { buffer: Buffer.from(bytes), pages: out.getPageCount(), skipped };
+};
+
+exports.buildDocumentsPdfBuffer = buildDocumentsPdfBuffer;
+
+exports.buildDocumentsPdf = async ({ pages, outPath }) => {
+  const { buffer, pages: count, skipped } = await buildDocumentsPdfBuffer({ pages });
+  fs.writeFileSync(outPath, buffer);
+  return { pages: count, skipped };
 };

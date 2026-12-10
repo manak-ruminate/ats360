@@ -13,6 +13,8 @@ const notificationRoutes = require('./notificationRoutes');
 const searchRoutes = require('./searchRoutes');
 const viewRoutes = require('./viewRoutes');
 const bundleRoutes = require('./bundleRoutes');
+const { protect } = require('../middleware/authMiddleware');
+const { getCandidatesView } = require('../controllers/candidateController');
 
 const router = express.Router();
 
@@ -30,6 +32,7 @@ router.use('/agents', agentRoutes);
 router.use('/companies', companyRoutes);
 router.use('/candidates', candidateRoutes);
 router.use('/candidates', bundleRoutes);
+router.get('/candidate/view', protect, getCandidatesView);
 router.use('/', profileRoutes);
 router.use('/', interviewRoutes);
 router.use('/', hiringRoutes);

@@ -17,6 +17,12 @@ exports.createInterview = asyncHandler(async (req, res) => {
   return sendSuccess(res, { message: 'Interview scheduled successfully', data }, 201);
 });
 
+exports.updateInterview = asyncHandler(async (req, res) => {
+  const id = req.params.id || req.body?.id || req.body?.interview_id || req.query?.id;
+  const data = await interviewService.updateInterview(id, req.user.id, req.body);
+  return sendSuccess(res, { message: 'Interview updated successfully', data });
+});
+
 exports.assignCandidatesToInterview = asyncHandler(async (req, res) => {
   const assigned = await interviewService.assignCandidatesToInterview(
     req.params.id,
@@ -33,6 +39,11 @@ exports.updateInterviewAttempt = asyncHandler(async (req, res) => {
     req.body,
   );
   return sendSuccess(res, { message: 'Interview result updated', data });
+});
+
+exports.bulkUpdateInterviewAttempts = asyncHandler(async (req, res) => {
+  const data = await interviewService.bulkUpdateInterviewAttempts(req.user.id, req.body);
+  return sendSuccess(res, { message: 'Interview results updated', data });
 });
 
 exports.getCandidateInterviewHistory = asyncHandler(async (req, res) => {

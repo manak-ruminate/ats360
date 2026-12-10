@@ -40,8 +40,18 @@ const normalizeError = err => {
  * Centralized Express error-handling middleware.
  */
 const errorHandler = (err, req, res, next) => {
+  if (err.message === 'Request aborted' || err.message === 'Request closed' || err.code === 'ECONNRESET') {
+    console.warn(`[${req.method} ${req.originalUrl}] Client aborted request before upload completed`);
+    if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+      res.status(499).end();
+    }
+    return;
+  }
   if (!err.isOperational) {
     console.error(err.stack || err.message);
+  }
+  if (res.headersSent || res.writableEnded || res.destroyed) {
+    return;
   }
   const { status, message } = normalizeError(err);
   res.status(status).json({

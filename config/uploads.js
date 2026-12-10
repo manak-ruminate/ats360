@@ -28,7 +28,9 @@ const FOLDER_BY_FIELD = {
 };
 
 const dirFor = field => {
-  const dir = path.join(ROOT, FOLDER_BY_FIELD[field] || 'misc');
+  const mapped = FOLDER_BY_FIELD[field]
+    || (/^(document|education|experience|id_doc)/.test(field) ? 'documents' : 'misc');
+  const dir = path.join(ROOT, mapped);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 };
@@ -65,19 +67,23 @@ const upload = multer({
   },
 });
 
+const anyUploadAsMap = (req, res, next) => {
+  upload.any()(req, res, err => {
+    if (err) return next(err);
+    const map = {};
+    if (Array.isArray(req.files)) {
+      req.files.forEach(file => {
+        (map[file.fieldname] = map[file.fieldname] || []).push(file);
+      });
+    }
+    req.files = map;
+    return next();
+  });
+};
+
 const agentUpload = upload.single('photo');
 
-const candidateUpload = upload.fields([
-  { name: 'candidate_photo', maxCount: 1 },
-  { name: 'consent_video', maxCount: 1 },
-  { name: 'cv_document', maxCount: 1 },
-  { name: 'front_image', maxCount: 1 },
-  { name: 'back_image', maxCount: 1 },
-  { name: 'passport_pdf', maxCount: 1 },
-  { name: 'aadhaar_image', maxCount: 1 },
-  { name: 'pan_image', maxCount: 1 },
-  { name: 'license_image', maxCount: 1 },
-]);
+const candidateUpload = anyUploadAsMap;
 
 const hiringUpload = upload.fields([
   { name: 'consent_video', maxCount: 1 },
@@ -89,10 +95,7 @@ const hiringUpload = upload.fields([
   { name: 'ticket_doc', maxCount: 1 },
 ]);
 
-const entryUpload = upload.fields([
-  { name: 'document', maxCount: 1 },
-  { name: 'document_back', maxCount: 1 },
-]);
+const entryUpload = anyUploadAsMap;
 
 module.exports = {
   ROOT,

@@ -15,6 +15,62 @@ const {
 
 const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v);
 
+const parseCandidateIds = (...values) => {
+  const ids = [];
+  for (const val of values) {
+    if (val === undefined || val === null || val === '') continue;
+    const arr = Array.isArray(val) ? val : [val];
+    for (const item of arr) {
+      if (item === undefined || item === null || item === '') continue;
+      const n = Number(item);
+      if (Number.isInteger(n) && n > 0 && !ids.includes(n)) {
+        ids.push(n);
+      }
+    }
+  }
+  return ids;
+};
+
+const attachCandidates = async rows => {
+  if (!rows.length) return rows;
+  const attempts = await CandidateInterviewAttempt.findAll({
+    where: { interview_id: { [Op.in]: rows.map(r => r.id) } },
+    attributes: [
+      'interview_id',
+      'slot_id',
+      'candidate_id',
+      'status',
+      [Sequelize.col('candidate.full_name'), 'full_name'],
+      [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
+    ],
+    include: [{ model: Candidate, as: 'candidate', attributes: [], required: true }],
+    order: [['id', 'ASC']],
+    raw: true,
+  });
+
+  const byInterview = {};
+  attempts.forEach(a => {
+    (byInterview[a.interview_id] = byInterview[a.interview_id] || []).push({
+      id: a.candidate_id,
+      full_name: a.full_name,
+      candidate_code: a.candidate_code,
+      status: a.status,
+      slot_id: a.slot_id,
+    });
+  });
+
+  return rows.map(r => {
+    const candidates = byInterview[r.id] || [];
+    const candidate_names = candidates.map(c => c.full_name);
+    return {
+      ...r,
+      candidate_name: candidate_names.length ? candidate_names.join(', ') : null,
+      candidate_names,
+      candidates,
+    };
+  });
+};
+
 const attachSlots = async rows => {
   if (!rows.length) return rows;
   const slots = await InterviewSlot.findAll({
@@ -117,6 +173,9 @@ exports.listInterviews = async (userId, query) => {
       sequelize.literal(
         `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.deleted_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
       ),
+      sequelize.literal(
+        `EXISTS (SELECT 1 FROM candidate_interview_attempts a INNER JOIN candidates c ON c.id = a.candidate_id AND c.deleted_at IS NULL WHERE a.interview_id = Interview.id AND a.deleted_at IS NULL AND c.full_name LIKE ${sequelize.escape(like)})`,
+      ),
     ];
   }
 
@@ -159,8 +218,9 @@ exports.listInterviews = async (userId, query) => {
     selected_count: Number(r.selected_count) || 0,
   }));
 
+  const withSlots = await attachSlots(formatted);
   return {
-    data: await attachSlots(formatted),
+    data: await attachCandidates(withSlots),
     pagination: buildPaginationMeta(page, limit, total, formatted.length),
   };
 };
@@ -209,15 +269,137 @@ exports.getInterviewById = async (id, userId) => {
   return { ...withSlots, attempts };
 };
 
-exports.createInterview = async (userId, { company_id, country, title, slots }) => {
+const normalizeSlots = slots => slots.map(s => ({
+  id: s.id ? Number(s.id) : null,
+  location: String(s.location || '').trim(),
+  date: String(s.interview_date || '').split('T')[0],
+  candidateIds: parseCandidateIds(s.candidate_id, s.candidate_ids),
+}));
+
+const validateMasterOptions = async ({ country, locations = [] }) => {
+  const orConditions = [];
+  if (country) orConditions.push({ type: 'COUNTRY', name: country.trim() });
+  if (locations.length) orConditions.push({ type: 'LOCATION', name: { [Op.in]: locations } });
+  if (!orConditions.length) return;
+
+  const opts = await MasterOption.findAll({
+    where: { is_active: 1, [Op.or]: orConditions },
+    attributes: ['type', 'name'],
+    raw: true,
+  });
+  if (country && !opts.some(o => o.type === 'COUNTRY')) {
+    throw new AppError('Invalid country', 400);
+  }
+  if (locations.length && opts.filter(o => o.type === 'LOCATION').length !== locations.length) {
+    throw new AppError('Select locations from the list', 400);
+  }
+};
+
+const checkDateClash = async (userId, dates, excludeInterviewId = null) => {
+  if (!dates.length) return;
+  const where = { user_id: userId, interview_date: { [Op.in]: dates } };
+  if (excludeInterviewId) {
+    where.interview_id = { [Op.ne]: Number(excludeInterviewId) };
+  }
+  const clash = await InterviewSlot.findOne({
+    where,
+    attributes: [
+      [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'd'],
+      'location',
+      [Sequelize.col('interview.company.name'), 'company_name'],
+    ],
+    include: [
+      {
+        model: Interview,
+        as: 'interview',
+        attributes: [],
+        required: true,
+        include: [{ model: Company, as: 'company', attributes: [], required: true }],
+      },
+    ],
+    raw: true,
+  });
+  if (clash) {
+    throw new AppError(
+      `An interview is already scheduled on ${clash.d} (${clash.company_name || 'Another company'}, ${clash.location}). Only one interview per day is allowed.`,
+      409,
+    );
+  }
+};
+
+const assertAssignableCandidates = async (transaction, userId, candidateIds, excludeInterviewId = null) => {
+  if (!candidateIds.length) return;
+  const ownedCands = await Candidate.findAll({
+    where: { id: { [Op.in]: candidateIds }, user_id: userId },
+    attributes: ['id'],
+    transaction,
+    raw: true,
+  });
+  if (ownedCands.length !== candidateIds.length) {
+    throw new AppError('Selected candidate not found', 404);
+  }
+
+  const attemptWhere = { candidate_id: { [Op.in]: candidateIds } };
+  if (excludeInterviewId) {
+    attemptWhere.interview_id = { [Op.ne]: Number(excludeInterviewId) };
+  }
+  const existingAttempt = await CandidateInterviewAttempt.findOne({
+    where: attemptWhere,
+    attributes: ['candidate_id', [Sequelize.col('candidate.full_name'), 'full_name']],
+    include: [{ model: Candidate, as: 'candidate', attributes: [], required: true }],
+    transaction,
+    raw: true,
+  });
+  if (existingAttempt) {
+    throw new AppError(
+      `${existingAttempt.full_name || 'Selected candidate'} is already assigned to another interview`,
+      409,
+    );
+  }
+};
+
+const fetchEnrichedInterview = async id => {
+  const row = await Interview.findOne({
+    where: { id },
+    attributes: {
+      include: [
+        [Sequelize.col('company.name'), 'company_name'],
+        [Sequelize.col('company.code'), 'company_code'],
+        [Sequelize.fn('COUNT', Sequelize.col('attempts.id')), 'total_candidates'],
+        [
+          Sequelize.literal("SUM(CASE WHEN attempts.status = 'SELECTED' THEN 1 ELSE 0 END)"),
+          'selected_count',
+        ],
+      ],
+    },
+    include: [
+      { model: Company, as: 'company', attributes: [], required: true },
+      { model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false },
+    ],
+    group: ['Interview.id'],
+    raw: true,
+  });
+
+  const withSlots = await attachSlots([{
+    ...row,
+    total_candidates: Number(row.total_candidates) || 0,
+    selected_count: Number(row.selected_count) || 0,
+  }]);
+  const [data] = await attachCandidates(withSlots);
+  return data;
+};
+
+exports.createInterview = async (userId, { company_id, country, title, slots, candidate_id, candidate_ids }) => {
   if (!company_id || !country || !Array.isArray(slots) || !slots.length) {
     throw new AppError('Company, country and at least one location/date are required', 400);
   }
 
-  const clean = slots.map(s => ({
-    location: String(s.location || '').trim(),
-    date: String(s.interview_date || '').split('T')[0],
-  }));
+  const clean = normalizeSlots(slots);
+  const topCandidateIds = parseCandidateIds(candidate_id, candidate_ids);
+  const allExplicitIds = parseCandidateIds(
+    topCandidateIds,
+    ...clean.map(s => s.candidateIds),
+  );
   if (clean.some(s => !s.location || !isDay(s.date))) {
     throw new AppError('Every row needs a location and a valid date', 400);
   }
@@ -228,46 +410,8 @@ exports.createInterview = async (userId, { company_id, country, title, slots }) 
   }
 
   const locations = [...new Set(clean.map(s => s.location))];
-  const opts = await MasterOption.findAll({
-    where: {
-      is_active: 1,
-      [Op.or]: [
-        { type: 'COUNTRY', name: country.trim() },
-        { type: 'LOCATION', name: { [Op.in]: locations } },
-      ],
-    },
-    attributes: ['type', 'name'],
-    raw: true,
-  });
-  if (!opts.some(o => o.type === 'COUNTRY')) {
-    throw new AppError('Invalid country', 400);
-  }
-  if (opts.filter(o => o.type === 'LOCATION').length !== locations.length) {
-    throw new AppError('Select locations from the list', 400);
-  }
-
-  const clash = await InterviewSlot.findOne({
-    where: { user_id: userId, interview_date: { [Op.in]: dates } },
-    attributes: [
-      [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'd'],
-      'location',
-    ],
-    include: [
-      {
-        model: Interview,
-        as: 'interview',
-        attributes: [],
-        required: true,
-        include: [{ model: Company, as: 'company', attributes: ['name'], required: true }],
-      },
-    ],
-  });
-  if (clash) {
-    throw new AppError(
-      `An interview is already scheduled on ${clash.get('d')} (${clash.interview.company.name}, ${clash.location}). Only one interview per day is allowed.`,
-      409,
-    );
-  }
+  await validateMasterOptions({ country, locations });
+  await checkDateClash(userId, dates);
 
   let interviewId;
   try {
@@ -304,6 +448,28 @@ exports.createInterview = async (userId, { company_id, country, title, slots }) 
         { transaction },
       );
 
+      const createdSlots = await InterviewSlot.findAll({
+        where: { interview_id: created.id },
+        attributes: ['id', 'interview_date'],
+        order: [['id', 'ASC']],
+        transaction,
+        raw: true,
+      });
+
+      if (allExplicitIds.length) {
+        await assertAssignableCandidates(transaction, userId, allExplicitIds);
+
+        for (let i = 0; i < clean.length; i++) {
+          if (clean[i].candidateIds.length && createdSlots[i]) {
+            await assignCandidates(transaction, userId, created.id, createdSlots[i].id, clean[i].candidateIds);
+          }
+        }
+        if (topCandidateIds.length) {
+          const defaultSlotId = createdSlots.length === 1 ? createdSlots[0].id : null;
+          await assignCandidates(transaction, userId, created.id, defaultSlotId, topCandidateIds);
+        }
+      }
+
       const today = new Date().toISOString().slice(0, 10);
       const todaySlot = await InterviewSlot.findOne({
         where: { interview_id: created.id, interview_date: today },
@@ -339,30 +505,208 @@ exports.createInterview = async (userId, { company_id, country, title, slots }) 
     throw error;
   }
 
-  const created = await Interview.findOne({
-    where: { id: interviewId },
-    attributes: {
-      include: [
-        [Sequelize.col('company.name'), 'company_name'],
-        [Sequelize.col('company.code'), 'company_code'],
-        [Sequelize.fn('COUNT', Sequelize.col('attempts.id')), 'total_candidates'],
-        [Sequelize.literal('0'), 'selected_count'],
-      ],
-    },
-    include: [
-      { model: Company, as: 'company', attributes: [], required: true },
-      { model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false },
-    ],
-    group: ['Interview.id'],
-    raw: true,
-  });
+  return fetchEnrichedInterview(interviewId);
+};
 
-  const [data] = await attachSlots([{
-    ...created,
-    total_candidates: Number(created.total_candidates) || 0,
-    selected_count: 0,
-  }]);
-  return data;
+exports.updateInterview = async (id, userId, body = {}) => {
+  const interview = await Interview.findOne({ where: { id, user_id: userId } });
+  if (!interview) {
+    throw new AppError('Interview drive not found', 404);
+  }
+
+  const { company_id, country, title, slots, candidate_id, candidate_ids } = body;
+
+  if (company_id !== undefined) {
+    const company = await Company.findOne({
+      where: { id: Number(company_id), user_id: userId },
+      attributes: ['id'],
+    });
+    if (!company) {
+      throw new AppError('Company not found', 404);
+    }
+  }
+
+  let cleanSlots = null;
+  let dates = [];
+  if (slots !== undefined) {
+    if (!Array.isArray(slots) || !slots.length) {
+      throw new AppError('At least one location/date slot is required', 400);
+    }
+    cleanSlots = normalizeSlots(slots);
+    if (cleanSlots.some(s => !s.location || !isDay(s.date))) {
+      throw new AppError('Every row needs a location and a valid date', 400);
+    }
+    dates = cleanSlots.map(s => s.date);
+    if (new Set(dates).size !== dates.length) {
+      throw new AppError('Only one interview can happen per day. Use a different date for each location.', 400);
+    }
+  }
+
+  const locations = cleanSlots ? [...new Set(cleanSlots.map(s => s.location))] : [];
+  await validateMasterOptions({
+    country: country !== undefined ? country : null,
+    locations,
+  });
+  if (dates.length) {
+    await checkDateClash(userId, dates, id);
+  }
+
+  const hasTopCandidates = candidate_id !== undefined || candidate_ids !== undefined;
+  const topCandidateIds = parseCandidateIds(candidate_id, candidate_ids);
+  const slotCandidateIds = cleanSlots ? parseCandidateIds(...cleanSlots.map(s => s.candidateIds)) : [];
+  const allExplicitIds = parseCandidateIds(topCandidateIds, slotCandidateIds);
+
+  try {
+    await sequelize.transaction(async transaction => {
+      const updates = {};
+      if (company_id !== undefined) updates.company_id = Number(company_id);
+      if (country !== undefined) updates.country = country.trim();
+      if (title !== undefined) updates.title = title ? String(title).trim() : 'Client Interview Round';
+      if (dates.length) updates.interview_date = [...dates].sort()[0];
+      if (Object.keys(updates).length) {
+        await interview.update(updates, { transaction });
+      }
+
+      let activeSlots = await InterviewSlot.findAll({
+        where: { interview_id: id },
+        order: [['id', 'ASC']],
+        transaction,
+      });
+
+      if (cleanSlots) {
+        const existingById = new Map(activeSlots.map(s => [s.id, s]));
+        const existingByDate = new Map(activeSlots.map(s => [String(s.interview_date), s]));
+        const matchedIds = new Set();
+        const plan = cleanSlots.map(s => {
+          let match = (s.id && existingById.get(s.id)) || existingByDate.get(s.date) || null;
+          if (match && matchedIds.has(match.id)) match = null;
+          if (match) matchedIds.add(match.id);
+          return { input: s, match };
+        });
+
+        const toRemoveIds = activeSlots.filter(s => !matchedIds.has(s.id)).map(s => s.id);
+        if (toRemoveIds.length) {
+          await CandidateInterviewAttempt.update(
+            { slot_id: null },
+            { where: { interview_id: id, slot_id: { [Op.in]: toRemoveIds } }, transaction },
+          );
+          await InterviewSlot.destroy({
+            where: { id: { [Op.in]: toRemoveIds } },
+            force: true,
+            transaction,
+          });
+        }
+
+        await InterviewSlot.destroy({
+          where: {
+            user_id: userId,
+            interview_date: { [Op.in]: dates },
+            deleted_at: { [Op.ne]: null },
+          },
+          force: true,
+          paranoid: false,
+          transaction,
+        });
+
+        // Temporarily free dates on matched slots that are swapping dates within this same interview
+        const matchedModels = plan.filter(p => p.match).map(p => p.match);
+        for (let i = 0; i < matchedModels.length; i++) {
+          const tmpMonth = String(Math.floor(i / 28) + 1).padStart(2, '0');
+          const tmpDay = String((i % 28) + 1).padStart(2, '0');
+          await matchedModels[i].update({ interview_date: `1900-${tmpMonth}-${tmpDay}` }, { transaction });
+        }
+
+        const resolvedSlots = [];
+        for (const item of plan) {
+          if (item.match) {
+            await item.match.update(
+              { location: item.input.location, interview_date: item.input.date },
+              { transaction },
+            );
+            resolvedSlots.push(item.match);
+          } else {
+            const createdSlot = await InterviewSlot.create(
+              {
+                interview_id: Number(id),
+                user_id: userId,
+                location: item.input.location,
+                interview_date: item.input.date,
+              },
+              { transaction },
+            );
+            resolvedSlots.push(createdSlot);
+          }
+        }
+        activeSlots = resolvedSlots;
+      }
+
+      if (hasTopCandidates || slotCandidateIds.length) {
+        await assertAssignableCandidates(transaction, userId, allExplicitIds, id);
+
+        if (hasTopCandidates) {
+          const currentAttempts = await CandidateInterviewAttempt.findAll({
+            where: { interview_id: id },
+            attributes: ['id', 'candidate_id'],
+            transaction,
+            raw: true,
+          });
+          const keepSet = new Set(allExplicitIds);
+          const removedCandidateIds = currentAttempts
+            .filter(a => !keepSet.has(a.candidate_id))
+            .map(a => a.candidate_id);
+
+          if (removedCandidateIds.length) {
+            await CandidateInterviewAttempt.destroy({
+              where: { interview_id: id, candidate_id: { [Op.in]: removedCandidateIds } },
+              force: true,
+              transaction,
+            });
+            await Candidate.update(
+              { current_status: 'NEW' },
+              {
+                where: {
+                  id: { [Op.in]: removedCandidateIds },
+                  user_id: userId,
+                  current_status: 'INTERVIEWING',
+                },
+                transaction,
+              },
+            );
+          }
+        }
+
+        if (cleanSlots) {
+          for (let i = 0; i < cleanSlots.length; i++) {
+            if (cleanSlots[i].candidateIds.length && activeSlots[i]) {
+              const sIds = cleanSlots[i].candidateIds;
+              await CandidateInterviewAttempt.update(
+                { slot_id: activeSlots[i].id },
+                { where: { interview_id: id, candidate_id: { [Op.in]: sIds } }, transaction },
+              );
+              await assignCandidates(transaction, userId, Number(id), activeSlots[i].id, sIds);
+            }
+          }
+        }
+        if (topCandidateIds.length) {
+          const defaultSlotId = activeSlots.length === 1 ? activeSlots[0].id : null;
+          if (defaultSlotId) {
+            await CandidateInterviewAttempt.update(
+              { slot_id: defaultSlotId },
+              { where: { interview_id: id, candidate_id: { [Op.in]: topCandidateIds }, slot_id: null }, transaction },
+            );
+          }
+          await assignCandidates(transaction, userId, Number(id), defaultSlotId, topCandidateIds);
+        }
+      }
+    });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError' || error.original?.code === 'ER_DUP_ENTRY') {
+      throw new AppError('An interview already exists on one of these dates.', 409);
+    }
+    throw error;
+  }
+
+  return fetchEnrichedInterview(id);
 };
 
 exports.assignCandidatesToInterview = async (interviewId, userId, { candidate_ids = [], slot_id }) => {
@@ -389,24 +733,8 @@ exports.assignCandidatesToInterview = async (interviewId, userId, { candidate_id
   ));
 };
 
-exports.updateInterviewAttempt = async (attemptId, userId, { status, remarks, offer_accepted }) => {
-  const attempt = await CandidateInterviewAttempt.findOne({
-    where: { id: attemptId },
-    include: [
-      {
-        model: Interview,
-        as: 'interview',
-        where: { user_id: userId },
-        attributes: ['id'],
-        required: true,
-      },
-    ],
-  });
-  if (!attempt) {
-    throw new AppError('Interview attempt record not found', 404);
-  }
-
-  const nextStatus = status || attempt.status;
+const applyAttemptUpdate = async (attempt, userId, { status, remarks, offer_accepted }, transaction) => {
+  const nextStatus = status ? String(status).trim().toUpperCase() : attempt.status;
   let offer = offer_accepted !== undefined ? (toBool(offer_accepted) ? 1 : 0) : attempt.offer_accepted;
   if (nextStatus !== 'SELECTED') offer = 0;
 
@@ -414,16 +742,22 @@ exports.updateInterviewAttempt = async (attemptId, userId, { status, remarks, of
     throw new AppError('Remarks are required when the offer is marked as not accepted', 400);
   }
 
-  await attempt.update({
-    status: nextStatus,
-    remarks: remarks !== undefined ? remarks : attempt.remarks,
-    offer_accepted: offer,
-  });
+  await attempt.update(
+    {
+      status: nextStatus,
+      remarks: remarks !== undefined ? remarks : attempt.remarks,
+      offer_accepted: offer,
+    },
+    { transaction },
+  );
 
   if (nextStatus === 'SELECTED') {
     await Candidate.update(
       { current_status: 'SELECTED' },
-      { where: { id: attempt.candidate_id, user_id: userId, current_status: { [Op.ne]: 'DEPLOYED' } } },
+      {
+        where: { id: attempt.candidate_id, user_id: userId, current_status: { [Op.ne]: 'DEPLOYED' } },
+        transaction,
+      },
     );
   } else if (nextStatus === 'REJECTED') {
     await Candidate.update(
@@ -434,12 +768,16 @@ exports.updateInterviewAttempt = async (attemptId, userId, { status, remarks, of
           user_id: userId,
           current_status: { [Op.notIn]: ['SELECTED', 'DEPLOYED'] },
         },
+        transaction,
       },
     );
   }
+};
 
-  const updated = await CandidateInterviewAttempt.findOne({
-    where: { id: attemptId },
+const fetchEnrichedAttempts = async attemptIds => {
+  if (!attemptIds.length) return [];
+  return CandidateInterviewAttempt.findAll({
+    where: { id: { [Op.in]: attemptIds } },
     attributes: {
       include: [
         [Sequelize.col('interview.title'), 'interview_title'],
@@ -466,10 +804,74 @@ exports.updateInterviewAttempt = async (attemptId, userId, { status, remarks, of
       },
       { model: InterviewSlot, as: 'slot', attributes: [], required: false },
     ],
+    order: [['id', 'ASC']],
     raw: true,
   });
+};
 
+exports.updateInterviewAttempt = async (attemptId, userId, body) => {
+  const attempt = await CandidateInterviewAttempt.findOne({
+    where: { id: attemptId },
+    include: [
+      {
+        model: Interview,
+        as: 'interview',
+        where: { user_id: userId },
+        attributes: ['id'],
+        required: true,
+      },
+    ],
+  });
+  if (!attempt) {
+    throw new AppError('Interview attempt record not found', 404);
+  }
+
+  await sequelize.transaction(transaction => applyAttemptUpdate(attempt, userId, body, transaction));
+
+  const [updated] = await fetchEnrichedAttempts([attemptId]);
   return updated;
+};
+
+exports.bulkUpdateInterviewAttempts = async (userId, body = {}) => {
+  const items = Array.isArray(body) ? body : body.attempts;
+  if (!Array.isArray(items) || !items.length) {
+    throw new AppError('attempts array is required', 400);
+  }
+
+  const normalized = items.map(item => ({
+    id: Number(item.id ?? item.attempt_id),
+    status: String(item.status || '').trim().toUpperCase(),
+    remarks: item.remarks,
+    offer_accepted: item.offer_accepted,
+  }));
+  const attemptIds = [...new Set(normalized.map(i => i.id))];
+
+  const found = await CandidateInterviewAttempt.findAll({
+    where: { id: { [Op.in]: attemptIds } },
+    include: [
+      {
+        model: Interview,
+        as: 'interview',
+        where: { user_id: userId },
+        attributes: ['id'],
+        required: true,
+      },
+    ],
+  });
+
+  const byId = new Map(found.map(a => [a.id, a]));
+  const missing = attemptIds.filter(id => !byId.has(id));
+  if (missing.length) {
+    throw new AppError(`Interview attempt record not found: ${missing.join(', ')}`, 404);
+  }
+
+  await sequelize.transaction(async transaction => {
+    for (const item of normalized) {
+      await applyAttemptUpdate(byId.get(item.id), userId, item, transaction);
+    }
+  });
+
+  return fetchEnrichedAttempts(attemptIds);
 };
 
 exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) => {
