@@ -1,4 +1,5 @@
 const { toNumber } = require('../utils/sanitize');
+const { resolveUserContext } = require('./accountUserService');
 const {
   Candidate,
   CandidateDocument,
@@ -16,7 +17,10 @@ const {
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-exports.getDashboardStats = async userId => {
+exports.getDashboardStats = async userOrId => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+  const agentWhere = isAdmin ? {} : { user_id: userId };
+  const companyWhere = isAdmin ? { is_active: 1 } : { user_id: userId, is_active: 1 };
   const [
     statusRows,
     agentTotal,
@@ -45,8 +49,8 @@ exports.getDashboardStats = async userId => {
       raw: true,
     }),
 
-    Agent.count({ where: { user_id: userId } }),
-    Company.count({ where: { user_id: userId, is_active: 1 } }),
+    Agent.count({ where: agentWhere }),
+    Company.count({ where: companyWhere }),
     Interview.count({ where: { user_id: userId } }),
 
     Candidate.findAll({
@@ -103,7 +107,7 @@ exports.getDashboardStats = async userId => {
     }),
 
     Agent.findAll({
-      where: { user_id: userId },
+      where: agentWhere,
       attributes: [
         'id',
         'name',
@@ -126,7 +130,7 @@ exports.getDashboardStats = async userId => {
     }),
 
     Company.findAll({
-      where: { user_id: userId, is_active: 1 },
+      where: companyWhere,
       attributes: [
         'id',
         'name',

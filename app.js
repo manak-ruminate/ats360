@@ -19,6 +19,10 @@ app.use(morgan(env.isProduction ? 'combined' : 'dev'));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
 
+app.get('/upload-video', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public/upload-video.html'));
+});
+
 app.use('/api', apiRoutes);
 
 app.use(notFoundHandler);

@@ -1,5 +1,6 @@
 const AppError = require('../errors/AppError');
 const { toNumber } = require('../utils/sanitize');
+const { resolveUserContext } = require('./accountUserService');
 const {
   Candidate,
   CandidateDocument,
@@ -120,13 +121,18 @@ exports.getCandidateView = async (id, userId) => {
   };
 };
 
-exports.getAgentView = async (id, userId) => {
-  const agent = await Agent.findOne({ where: { id, user_id: userId }, raw: true });
+exports.getAgentView = async (id, userOrId) => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+  const agent = await Agent.findOne({
+    where: isAdmin ? { id } : { id, user_id: userId },
+    raw: true,
+  });
   if (!agent) throw new AppError('Agent not found', 404);
 
+  const candWhere = { agent_id: agent.id };
   const [candidates, statusRows] = await Promise.all([
     Candidate.findAll({
-      where: { agent_id: agent.id, user_id: userId },
+      where: candWhere,
       attributes: [
         'id', 'full_name', 'candidate_code', 'phone', 'profession_applied',
         'target_country', 'current_status', 'candidate_photo_url',
@@ -136,7 +142,7 @@ exports.getAgentView = async (id, userId) => {
       raw: true,
     }),
     Candidate.findAll({
-      where: { agent_id: agent.id, user_id: userId },
+      where: candWhere,
       attributes: [
         'current_status',
         [Sequelize.fn('COUNT', Sequelize.col('id')), 'count'],
@@ -149,13 +155,18 @@ exports.getAgentView = async (id, userId) => {
   return { ...agent, stats: tally(statusRows), candidates };
 };
 
-exports.getCompanyView = async (id, userId) => {
-  const company = await Company.findOne({ where: { id, user_id: userId }, raw: true });
+exports.getCompanyView = async (id, userOrId) => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+  const company = await Company.findOne({
+    where: isAdmin ? { id } : { id, user_id: userId },
+    raw: true,
+  });
   if (!company) throw new AppError('Company not found', 404);
 
+  const interviewWhere = { company_id: company.id };
   const [drives, outcomeRows, selected] = await Promise.all([
     Interview.findAll({
-      where: { company_id: company.id, user_id: userId },
+      where: interviewWhere,
       attributes: [
         'id',
         'title',
@@ -180,7 +191,7 @@ exports.getCompanyView = async (id, userId) => {
         {
           model: Interview,
           as: 'interview',
-          where: { company_id: company.id, user_id: userId },
+          where: interviewWhere,
           attributes: [],
           required: true,
         },
@@ -208,7 +219,7 @@ exports.getCompanyView = async (id, userId) => {
             {
               model: Interview,
               as: 'interview',
-              where: { company_id: company.id, user_id: userId },
+              where: interviewWhere,
               attributes: [],
               required: true,
             },

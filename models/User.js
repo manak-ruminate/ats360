@@ -24,6 +24,7 @@ module.exports = (sequelize, DataTypes) => {
 
   User.associate = models => {
     User.belongsTo(models.Role, { foreignKey: 'role_id', as: 'roleInfo', onDelete: 'SET NULL' });
+    User.hasOne(models.Permission, { foreignKey: 'user_id', as: 'permission', onDelete: 'CASCADE' });
     User.hasMany(models.Agent, { foreignKey: 'user_id', as: 'agents', onDelete: 'CASCADE' });
     User.hasMany(models.Company, { foreignKey: 'user_id', as: 'companies', onDelete: 'CASCADE' });
     User.hasMany(models.Candidate, { foreignKey: 'user_id', as: 'candidates', onDelete: 'CASCADE' });

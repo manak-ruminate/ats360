@@ -8,12 +8,12 @@ exports.getCandidateView = asyncHandler(async (req, res) => {
 });
 
 exports.getAgentView = asyncHandler(async (req, res) => {
-  const data = await viewService.getAgentView(req.params.id, req.user.id);
+  const data = await viewService.getAgentView(req.params.id, req.user);
   return sendSuccess(res, { data });
 });
 
 exports.getCompanyView = asyncHandler(async (req, res) => {
-  const data = await viewService.getCompanyView(req.params.id, req.user.id);
+  const data = await viewService.getCompanyView(req.params.id, req.user);
   return sendSuccess(res, { data });
 });
 

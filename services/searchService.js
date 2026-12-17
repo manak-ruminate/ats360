@@ -1,3 +1,4 @@
+const { resolveUserContext } = require('./accountUserService');
 const {
   Candidate,
   CandidateDocument,
@@ -9,7 +10,8 @@ const {
   sequelize,
 } = require('../models');
 
-exports.globalSearch = async (userId, rawQuery) => {
+exports.globalSearch = async (userOrId, rawQuery) => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
   const q = (rawQuery || '').trim().slice(0, 80);
   if (q.length < 2) {
     return { candidates: [], agents: [], companies: [], interviews: [] };
@@ -69,7 +71,7 @@ exports.globalSearch = async (userId, rawQuery) => {
 
     Agent.findAll({
       where: {
-        user_id: userId,
+        ...(isAdmin ? {} : { user_id: userId }),
         [Op.or]: [
           { name: { [Op.like]: like } },
           { phone: { [Op.like]: like } },
@@ -94,7 +96,7 @@ exports.globalSearch = async (userId, rawQuery) => {
 
     Company.findAll({
       where: {
-        user_id: userId,
+        ...(isAdmin ? {} : { user_id: userId }),
         is_active: 1,
         [Op.or]: [
           { name: { [Op.like]: like } },

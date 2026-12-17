@@ -518,7 +518,7 @@ exports.updateInterview = async (id, userId, body = {}) => {
 
   if (company_id !== undefined) {
     const company = await Company.findOne({
-      where: { id: Number(company_id), user_id: userId },
+      where: { id: Number(company_id), is_active: 1 },
       attributes: ['id'],
     });
     if (!company) {

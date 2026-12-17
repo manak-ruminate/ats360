@@ -3,6 +3,6 @@ const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 
 exports.getDashboardStats = asyncHandler(async (req, res) => {
-  const data = await dashboardService.getDashboardStats(req.user.id);
+  const data = await dashboardService.getDashboardStats(req.user);
   return sendSuccess(res, { data });
 });

@@ -116,6 +116,16 @@ const chunkUpload = (req, res, next) => {
       aborted = true;
       next(err);
     });
+    req.on('aborted', () => {
+      if (aborted) return;
+      aborted = true;
+      next(new Error('Request aborted'));
+    });
+    req.on('close', () => {
+      if (aborted || req.readableEnded) return;
+      aborted = true;
+      next(new Error('Request closed'));
+    });
     return;
   }
 

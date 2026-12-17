@@ -2,3 +2,5 @@ node_modules/
 .env
 public/uploads/
 .DS_Store
+.~lock.API_DOCUMENTATION.docx#
+Candidate360_API.postman_collection.json
