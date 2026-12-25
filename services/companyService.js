@@ -1,7 +1,8 @@
 const AppError = require('../errors/AppError');
+const { nz } = require('../utils/sanitize');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
-const { Company, Interview, InterviewSlot, CandidateInterviewAttempt, User, Op, sequelize } = require('../models');
+const { Company, Interview, InterviewSlot, CandidateInterviewAttempt, User, Op, Sequelize, sequelize } = require('../models');
 
 const COMPANY_DEFAULT_PERMS = {
   candidate_view: 1,
@@ -9,11 +10,15 @@ const COMPANY_DEFAULT_PERMS = {
   company_view: 1,
 };
 
-exports.listCompanies = async (userOrId, query) => {
+exports.listCompanies = async (userOrId, query = {}) => {
   const { userId, isAdmin } = await resolveUserContext(userOrId);
   const { page, limit, offset, search } = parsePagination(query);
+  const country = nz(query.country);
 
-  const where = isAdmin ? { is_active: 1 } : { user_id: userId, is_active: 1 };
+  const where = isAdmin ? { is_active: 1 } : {is_active: 1 };
+  if (country && country.toUpperCase() !== 'ALL') {
+    where.country = country;
+  }
   if (search) {
     const like = `%${search}%`;
     where[Op.or] = [
@@ -23,31 +28,55 @@ exports.listCompanies = async (userOrId, query) => {
     ];
   }
 
-  const { count: total, rows } = await Company.findAndCountAll({
-    where,
-    attributes: {
-      include: [
-        [sequelize.col('user.email'), 'email'],
-        [sequelize.col('user.role'), '_user_role'],
-        [
-          sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.deleted_at IS NULL)'),
-          'drive_count',
+  const [{ count: total, rows }, kpiRow] = await Promise.all([
+    Company.findAndCountAll({
+      where,
+      attributes: {
+        include: [
+          [sequelize.col('user.email'), 'email'],
+          [sequelize.col('user.role'), '_user_role'],
+          [
+            sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.deleted_at IS NULL)'),
+            'drive_count',
+          ],
+          [
+            sequelize.literal(
+              "(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.deleted_at IS NULL AND cia.deleted_at IS NULL AND cia.status = 'SELECTED')",
+            ),
+            'selected_count',
+          ],
         ],
+      },
+      include: [{ model: User, as: 'user', attributes: [], required: false }],
+      subQuery: false,
+      distinct: true,
+      order: [['id', 'DESC']],
+      limit,
+      offset,
+    }),
+    Company.findOne({
+      where,
+      attributes: [
+        [Sequelize.fn('COUNT', Sequelize.fn('DISTINCT', Sequelize.col('interviews.id'))), 'drives'],
+        [Sequelize.fn('COUNT', Sequelize.col('interviews.attempts.id')), 'candidates'],
         [
-          sequelize.literal(
-            "(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.deleted_at IS NULL AND cia.deleted_at IS NULL AND cia.status = 'SELECTED')",
-          ),
-          'selected_count',
+          Sequelize.literal("COALESCE(SUM(`interviews->attempts`.status = 'SELECTED'), 0)"),
+          'selected',
         ],
       ],
-    },
-    include: [{ model: User, as: 'user', attributes: [], required: false }],
-    subQuery: false,
-    distinct: true,
-    order: [['id', 'DESC']],
-    limit,
-    offset,
-  });
+      include: [
+        {
+          model: Interview,
+          as: 'interviews',
+          attributes: [],
+          required: false,
+          include: [{ model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false }],
+        },
+      ],
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
 
   return {
     data: rows.map(r => {
@@ -57,26 +86,40 @@ exports.listCompanies = async (userOrId, query) => {
         email: _user_role === 'company' ? rest.email : null,
       };
     }),
+    kpis: {
+      total,
+      drives: Number(kpiRow?.drives) || 0,
+      candidates: Number(kpiRow?.candidates) || 0,
+      selected: Number(kpiRow?.selected) || 0,
+    },
     pagination: buildPaginationMeta(page, limit, total, rows.length),
   };
 };
 
-exports.createCompany = async (_userOrId, { name, code, country, email, password }) => {
+exports.createCompany = async (userOrId, { name, code, country, email, password } = {}) => {
+  if (!name || !String(name).trim()) {
+    throw new AppError('Company name is required', 400);
+  }
+  const { userId } = await resolveUserContext(userOrId);
+  const hasEmail = email !== undefined && email !== null && String(email).trim() !== '';
+
   return sequelize.transaction(async transaction => {
-    const accountUser = await createLinkedUser(transaction, {
-      name,
-      email,
-      password,
-      role: 'company',
-      roleId: 2,
-      defaultPermissions: COMPANY_DEFAULT_PERMS,
-    });
+    const accountUser = hasEmail
+      ? await createLinkedUser(transaction, {
+          name,
+          email,
+          password,
+          role: 'company',
+          roleId: 2,
+          defaultPermissions: COMPANY_DEFAULT_PERMS,
+        })
+      : null;
 
     const company = await Company.create(
       {
-        user_id: accountUser.id,
+        user_id: accountUser ? accountUser.id : userId,
         name: name.trim(),
-        code: code ? code.trim().toUpperCase() : null,
+        code: code && String(code).trim() ? code.trim().toUpperCase() : null,
         country: country || null,
       },
       { transaction },
@@ -84,9 +127,9 @@ exports.createCompany = async (_userOrId, { name, code, country, email, password
 
     return {
       ...company.get({ plain: true }),
-      email: accountUser.email,
-      role: accountUser.role,
-      role_id: accountUser.role_id,
+      email: accountUser ? accountUser.email : null,
+      role: accountUser ? accountUser.role : null,
+      role_id: accountUser ? accountUser.role_id : null,
     };
   });
 };

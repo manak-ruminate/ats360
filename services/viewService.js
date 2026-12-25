@@ -12,6 +12,7 @@ const {
   Agent,
   Company,
   Interview,
+  Op,
   Sequelize,
   sequelize,
 } = require('../models');
@@ -26,9 +27,27 @@ const tally = (rows, key = 'current_status') => {
   return t;
 };
 
-exports.getCandidateView = async (id, userId) => {
+exports.getCandidateView = async (id, userOrId) => {
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new AppError('Valid candidate id is required', 400);
+  }
+
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+  let where = { id: numericId };
+  if (!isAdmin) {
+    const ownAgent = await Agent.findOne({
+      where: { user_id: userId },
+      attributes: ['id'],
+      raw: true,
+    });
+    where = ownAgent
+      ? { id: numericId, [Op.or]: [{ user_id: userId }, { agent_id: ownAgent.id }] }
+      : { id: numericId, user_id: userId };
+  }
+
   const candidate = await Candidate.findOne({
-    where: { id, user_id: userId },
+    where,
     attributes: {
       include: [
         [Sequelize.col('agent.name'), 'agent_name'],
@@ -51,19 +70,21 @@ exports.getCandidateView = async (id, userId) => {
       attributes: [
         'id',
         'interview_id',
+        'slot_id',
         'attempt_number',
         'status',
+        'offer_accepted',
         'remarks',
         [Sequelize.col('interview.title'), 'interview_title'],
         [Sequelize.col('interview.country'), 'country'],
         [Sequelize.fn('DATE_FORMAT', Sequelize.col('interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
         [Sequelize.col('interview.company.name'), 'company_name'],
+        [Sequelize.col('interview.company.code'), 'company_code'],
       ],
       include: [
         {
           model: Interview,
           as: 'interview',
-          where: { user_id: userId },
           attributes: [],
           required: true,
           include: [{ model: Company, as: 'company', attributes: [], required: true }],
@@ -80,9 +101,11 @@ exports.getCandidateView = async (id, userId) => {
       attributes: {
         include: [
           [Sequelize.fn('DATE_FORMAT', Sequelize.col('CandidateHiring.hiring_date'), '%Y-%m-%d'), 'hiring_date'],
+          [Sequelize.col('attempt.attempt_number'), 'attempt_number'],
           [Sequelize.col('attempt.interview.title'), 'interview_title'],
           [Sequelize.col('attempt.interview.country'), 'deployment_country'],
           [Sequelize.col('attempt.interview.company.name'), 'company_name'],
+          [Sequelize.col('attempt.interview.company.code'), 'company_code'],
         ],
       },
       include: [

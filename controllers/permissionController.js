@@ -1,5 +1,6 @@
 const permissionService = require('../services/permissionService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 exports.getPermissions = asyncHandler(async (req, res) => {
@@ -23,12 +24,13 @@ exports.getPermissionByUser = asyncHandler(async (req, res) => {
 });
 
 exports.createOrUpdatePermission = asyncHandler(async (req, res) => {
-  const userId = req.params.userId ?? req.body?.user_id ?? req.query?.user_id;
+  const userId = resolveRequestId(req, ['userId', 'user_id', 'id'], 'user_id');
   const data = await permissionService.upsertPermission(userId, req.body);
   return sendSuccess(res, { message: 'Permissions saved successfully', data });
 });
 
 exports.deletePermission = asyncHandler(async (req, res) => {
-  const user_id = await permissionService.deletePermission(req.params.userId);
+  const targetUserId = resolveRequestId(req, ['userId', 'user_id', 'id'], 'user_id');
+  const user_id = await permissionService.deletePermission(targetUserId);
   return sendSuccess(res, { message: 'Permissions deleted successfully', user_id });
 });

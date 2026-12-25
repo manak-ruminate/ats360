@@ -1,6 +1,7 @@
 const agentService = require('../services/agentService');
 const agentDashboardService = require('../services/agentDashboardService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 exports.getAgents = asyncHandler(async (req, res) => {
@@ -36,7 +37,8 @@ exports.createAgent = asyncHandler(async (req, res) => {
 });
 
 exports.updateAgent = asyncHandler(async (req, res) => {
-  const data = await agentService.updateAgent(req.params.id, req.user, req.body, req.file);
+  const id = resolveRequestId(req, ['id', 'agent_id'], 'agent id');
+  const data = await agentService.updateAgent(id, req.user, req.body, req.file);
   return sendSuccess(res, { message: 'Agent updated successfully', data });
 });
 

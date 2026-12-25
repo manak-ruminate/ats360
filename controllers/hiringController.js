@@ -1,5 +1,6 @@
 const hiringService = require('../services/hiringService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 exports.getCandidateHirings = asyncHandler(async (req, res) => {
@@ -8,8 +9,9 @@ exports.getCandidateHirings = asyncHandler(async (req, res) => {
 });
 
 exports.createCandidateHiring = asyncHandler(async (req, res) => {
+  const candidateId = resolveRequestId(req, ['candidateId', 'candidate_id', 'id'], 'candidate id');
   const data = await hiringService.createCandidateHiring(
-    req.params.candidateId,
+    candidateId,
     req.user.id,
     req.body,
     req.files,
@@ -18,8 +20,9 @@ exports.createCandidateHiring = asyncHandler(async (req, res) => {
 });
 
 exports.updateCandidateHiring = asyncHandler(async (req, res) => {
+  const hiringId = resolveRequestId(req, ['hiringId', 'hiring_id', 'id'], 'hiring id');
   const data = await hiringService.updateCandidateHiring(
-    req.params.hiringId,
+    hiringId,
     req.user.id,
     req.body,
     req.files,

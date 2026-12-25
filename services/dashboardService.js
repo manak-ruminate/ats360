@@ -1,4 +1,5 @@
-const { toNumber } = require('../utils/sanitize');
+const AppError = require('../errors/AppError');
+const { toNumber, nz } = require('../utils/sanitize');
 const { resolveUserContext } = require('./accountUserService');
 const {
   Candidate,
@@ -17,10 +18,108 @@ const {
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-exports.getDashboardStats = async userOrId => {
+const parseOptionalInt = (raw, label, min = 1, max = 999999999) => {
+  const clean = nz(raw);
+  if (!clean || clean.toUpperCase() === 'ALL') return null;
+  const num = Number(clean);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    throw new AppError(`Valid ${label} is required`, 400);
+  }
+  return num;
+};
+
+const addYearMonthCond = (clauses, colName, year, month) => {
+  if (year) clauses.push(Sequelize.where(Sequelize.fn('YEAR', Sequelize.col(colName)), year));
+  if (month) clauses.push(Sequelize.where(Sequelize.fn('MONTH', Sequelize.col(colName)), month));
+};
+
+const buildWhereWithAnd = (base, andClauses) => (
+  andClauses.length ? { ...base, [Op.and]: andClauses } : base
+);
+
+exports.getDashboardStats = async (userOrId, query = {}) => {
   const { userId, isAdmin } = await resolveUserContext(userOrId);
+  const year = parseOptionalInt(query.year, 'year', 2000, 2100);
+  const month = parseOptionalInt(query.month, 'month', 1, 12);
+  const companyId = parseOptionalInt(query.company_id, 'company_id');
+  const agentId = parseOptionalInt(query.agent_id, 'agent_id');
+  const countryRaw = nz(query.country);
+  const country = countryRaw && countryRaw.toUpperCase() !== 'ALL' ? countryRaw : null;
+
   const agentWhere = isAdmin ? {} : { user_id: userId };
+  if (agentId) agentWhere.id = agentId;
+
   const companyWhere = isAdmin ? { is_active: 1 } : { user_id: userId, is_active: 1 };
+  if (companyId) companyWhere.id = companyId;
+  if (country) companyWhere.country = country;
+
+  const candBase = { user_id: userId };
+  if (agentId) candBase.agent_id = agentId;
+  if (country) candBase.target_country = country;
+
+  const hasExtraCandFilter = Boolean(year || month || companyId);
+  const buildCandWhereForAlias = alias => {
+    const clauses = [];
+    addYearMonthCond(clauses, `${alias}.created_at`, year, month);
+    if (companyId) {
+      clauses.push(
+        sequelize.literal(
+          `EXISTS (SELECT 1 FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE cia.candidate_id = \`${alias}\`.id AND cia.deleted_at IS NULL AND i.deleted_at IS NULL AND i.company_id = ${Number(companyId)})`,
+        ),
+      );
+    }
+    return buildWhereWithAnd(candBase, clauses);
+  };
+
+  const candAnd = [];
+  addYearMonthCond(candAnd, 'Candidate.created_at', year, month);
+  if (companyId) {
+    candAnd.push(
+      sequelize.literal(
+        `EXISTS (SELECT 1 FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE cia.candidate_id = Candidate.id AND cia.deleted_at IS NULL AND i.deleted_at IS NULL AND i.company_id = ${Number(companyId)})`,
+      ),
+    );
+  }
+  const candWhere = buildCandWhereForAlias('Candidate');
+  const includedCandWhere = buildCandWhereForAlias('candidate');
+  const includedCandsWhere = buildCandWhereForAlias('candidates');
+
+  const interviewBase = { user_id: userId };
+  if (companyId) interviewBase.company_id = companyId;
+  if (country) interviewBase.country = country;
+  const buildInterviewWhereForAlias = alias => {
+    const clauses = [];
+    addYearMonthCond(clauses, `${alias}.interview_date`, year, month);
+    return buildWhereWithAnd(interviewBase, clauses);
+  };
+  const interviewWhere = buildInterviewWhereForAlias('Interview');
+  const includedInterviewWhere = buildInterviewWhereForAlias('interview');
+  const includedInterviewsWhere = buildInterviewWhereForAlias('interviews');
+
+  const slotAnd = [];
+  addYearMonthCond(slotAnd, 'InterviewSlot.interview_date', year, month);
+  const upcomingSlotWhere = buildWhereWithAnd(
+    { user_id: userId, interview_date: { [Op.gte]: sequelize.literal('CURDATE()') } },
+    slotAnd,
+  );
+  const locationSlotWhere = buildWhereWithAnd({ user_id: userId }, slotAnd);
+
+  const hiringAnd = [];
+  addYearMonthCond(hiringAnd, 'CandidateHiring.hiring_date', year, month);
+  const hiringWhere = buildWhereWithAnd({}, hiringAnd);
+
+  const attemptCandidateInclude = (agentId || country || hasExtraCandFilter)
+    ? [{ model: Candidate, as: 'candidate', where: includedCandWhere, attributes: [], required: true }]
+    : [];
+
+  let monthAnchorDate = 'CURDATE()';
+  if (year || month) {
+    const refNow = new Date();
+    const y = year || refNow.getFullYear();
+    const m = month || 12;
+    monthAnchorDate = sequelize.escape(`${y}-${String(m).padStart(2, '0')}-01`);
+  }
+
   const [
     statusRows,
     agentTotal,
@@ -43,7 +142,7 @@ exports.getDashboardStats = async userOrId => {
     locationRows,
   ] = await Promise.all([
     Candidate.findAll({
-      where: { user_id: userId },
+      where: candWhere,
       attributes: ['current_status', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
       group: ['current_status'],
       raw: true,
@@ -51,10 +150,13 @@ exports.getDashboardStats = async userOrId => {
 
     Agent.count({ where: agentWhere }),
     Company.count({ where: companyWhere }),
-    Interview.count({ where: { user_id: userId } }),
+    Interview.count({ where: interviewWhere }),
 
     Candidate.findAll({
-      where: { user_id: userId, target_country: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } },
+      where: buildWhereWithAnd(
+        { ...candBase, target_country: country || { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } },
+        candAnd,
+      ),
       attributes: ['target_country', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
       group: ['target_country'],
       order: [[Sequelize.literal('count'), 'DESC']],
@@ -63,7 +165,7 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     Candidate.findAll({
-      where: { user_id: userId },
+      where: candWhere,
       attributes: [
         'id', 'candidate_code', 'full_name', 'profession_applied',
         'target_country', 'current_status', 'candidate_photo_url', 'created_at',
@@ -74,10 +176,16 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     Candidate.findAll({
-      where: {
-        user_id: userId,
-        created_at: { [Op.gte]: sequelize.literal("DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 5 MONTH)") },
-      },
+      where: buildWhereWithAnd(
+        {
+          ...candBase,
+          created_at: {
+            [Op.gte]: sequelize.literal(`DATE_SUB(DATE_FORMAT(${monthAnchorDate}, '%Y-%m-01'), INTERVAL 5 MONTH)`),
+            [Op.lt]: sequelize.literal(`DATE_ADD(DATE_FORMAT(${monthAnchorDate}, '%Y-%m-01'), INTERVAL 1 MONTH)`),
+          },
+        },
+        companyId ? [candAnd[candAnd.length - 1]] : [],
+      ),
       attributes: [
         [Sequelize.fn('DATE_FORMAT', Sequelize.col('created_at'), '%Y-%m'), 'ym'],
         [Sequelize.fn('COUNT', Sequelize.col('id')), 'count'],
@@ -87,7 +195,7 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     Candidate.findAll({
-      where: { user_id: userId },
+      where: candWhere,
       attributes: ['source_type', [Sequelize.fn('COUNT', Sequelize.col('id')), 'count']],
       group: ['source_type'],
       order: [[Sequelize.literal('count'), 'DESC']],
@@ -95,7 +203,10 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     Candidate.findAll({
-      where: { user_id: userId, profession_applied: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } },
+      where: buildWhereWithAnd(
+        { ...candBase, profession_applied: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } },
+        candAnd,
+      ),
       attributes: [
         ['profession_applied', 'name'],
         [Sequelize.fn('COUNT', Sequelize.col('id')), 'count'],
@@ -117,7 +228,13 @@ exports.getDashboardStats = async userOrId => {
         [Sequelize.literal("COALESCE(SUM(candidates.current_status IN ('SELECTED','DEPLOYED')), 0)"), 'selected'],
         [Sequelize.literal("COALESCE(SUM(candidates.current_status = 'DEPLOYED'), 0)"), 'deployed'],
       ],
-      include: [{ model: Candidate, as: 'candidates', attributes: [], required: false }],
+      include: [{
+        model: Candidate,
+        as: 'candidates',
+        where: Object.keys(candBase).length > 1 || hasExtraCandFilter ? includedCandsWhere : undefined,
+        attributes: [],
+        required: false,
+      }],
       group: ['Agent.id'],
       having: sequelize.literal('candidates > 0'),
       order: [
@@ -144,6 +261,7 @@ exports.getDashboardStats = async userOrId => {
         {
           model: Interview,
           as: 'interviews',
+          where: year || month || country ? includedInterviewsWhere : undefined,
           attributes: [],
           required: false,
           include: [{ model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false }],
@@ -161,10 +279,7 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     InterviewSlot.findAll({
-      where: {
-        user_id: userId,
-        interview_date: { [Op.gte]: sequelize.literal('CURDATE()') },
-      },
+      where: upcomingSlotWhere,
       attributes: [
         ['id', 'slot_id'],
         [Sequelize.col('interview.id'), 'id'],
@@ -180,11 +295,18 @@ exports.getDashboardStats = async userOrId => {
         {
           model: Interview,
           as: 'interview',
+          where: companyId || country ? interviewBase : undefined,
           attributes: [],
           required: true,
           include: [{ model: Company, as: 'company', attributes: [], required: true }],
         },
-        { model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false },
+        {
+          model: CandidateInterviewAttempt,
+          as: 'attempts',
+          attributes: [],
+          required: Boolean(agentId),
+          include: agentId ? [{ model: Candidate, as: 'candidate', where: { agent_id: agentId }, attributes: [], required: true }] : [],
+        },
       ],
       group: ['InterviewSlot.id'],
       order: [['interview_date', 'ASC']],
@@ -198,12 +320,16 @@ exports.getDashboardStats = async userOrId => {
         'status',
         [Sequelize.fn('COUNT', Sequelize.col('CandidateInterviewAttempt.id')), 'count'],
       ],
-      include: [{ model: Interview, as: 'interview', where: { user_id: userId }, attributes: [], required: true }],
+      include: [
+        { model: Interview, as: 'interview', where: includedInterviewWhere, attributes: [], required: true },
+        ...attemptCandidateInclude,
+      ],
       group: ['CandidateInterviewAttempt.status'],
       raw: true,
     }),
 
     CandidateHiring.findOne({
+      where: hiringWhere,
       attributes: [
         [Sequelize.fn('COUNT', Sequelize.col('CandidateHiring.id')), 'total'],
         [Sequelize.literal("COALESCE(SUM(CandidateHiring.gamca_status = 'PENDING'), 0)"), 'gamca_pending'],
@@ -213,12 +339,12 @@ exports.getDashboardStats = async userOrId => {
         [Sequelize.literal('COALESCE(SUM(CandidateHiring.visa_url IS NOT NULL), 0)'), 'visa'],
         [Sequelize.literal('COALESCE(SUM(CandidateHiring.ticket_url IS NOT NULL), 0)'), 'ticket'],
       ],
-      include: [{ model: Candidate, as: 'candidate', where: { user_id: userId }, attributes: [], required: true }],
+      include: [{ model: Candidate, as: 'candidate', where: includedCandWhere, attributes: [], required: true }],
       raw: true,
     }),
 
     Candidate.findOne({
-      where: { user_id: userId, current_status: { [Op.ne]: 'DEPLOYED' } },
+      where: buildWhereWithAnd({ ...candBase, current_status: { [Op.ne]: 'DEPLOYED' } }, candAnd),
       attributes: [
         [
           sequelize.literal('COALESCE(SUM(documents.passport_expiry IS NOT NULL AND documents.passport_expiry < CURDATE()), 0)'),
@@ -236,29 +362,38 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     Candidate.count({
-      where: { user_id: userId, consent_video_url: null, current_status: { [Op.ne]: 'DEPLOYED' } },
+      where: buildWhereWithAnd(
+        { ...candBase, consent_video_url: null, current_status: { [Op.ne]: 'DEPLOYED' } },
+        candAnd,
+      ),
     }),
 
     Candidate.count({
-      where: {
-        user_id: userId,
-        [Op.or]: [
-          { '$documents.id$': null },
-          { '$documents.passport_number$': null },
-        ],
-      },
+      where: buildWhereWithAnd(
+        {
+          ...candBase,
+          [Op.or]: [
+            { '$documents.id$': null },
+            { '$documents.passport_number$': null },
+          ],
+        },
+        candAnd,
+      ),
       include: [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }],
     }),
 
     Candidate.findAll({
-      where: {
-        user_id: userId,
-        current_status: { [Op.ne]: 'DEPLOYED' },
-        '$documents.passport_expiry$': {
-          [Op.ne]: null,
-          [Op.lt]: sequelize.literal('DATE_ADD(CURDATE(), INTERVAL 6 MONTH)'),
+      where: buildWhereWithAnd(
+        {
+          ...candBase,
+          current_status: { [Op.ne]: 'DEPLOYED' },
+          '$documents.passport_expiry$': {
+            [Op.ne]: null,
+            [Op.lt]: sequelize.literal('DATE_ADD(CURDATE(), INTERVAL 6 MONTH)'),
+          },
         },
-      },
+        candAnd,
+      ),
       attributes: [
         'id',
         'full_name',
@@ -275,7 +410,7 @@ exports.getDashboardStats = async userOrId => {
     }),
 
     InterviewSlot.findAll({
-      where: { user_id: userId },
+      where: locationSlotWhere,
       attributes: [
         'location',
         [Sequelize.fn('COUNT', Sequelize.fn('DISTINCT', Sequelize.col('InterviewSlot.id'))), 'days'],
@@ -285,7 +420,18 @@ exports.getDashboardStats = async userOrId => {
         [Sequelize.literal("COALESCE(SUM(attempts.status = 'ABSENT'), 0)"), 'absent'],
         [Sequelize.literal("COALESCE(SUM(attempts.status = 'PENDING'), 0)"), 'pending'],
       ],
-      include: [{ model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false }],
+      include: [
+        ...(companyId || country
+          ? [{ model: Interview, as: 'interview', where: interviewBase, attributes: [], required: true }]
+          : []),
+        {
+          model: CandidateInterviewAttempt,
+          as: 'attempts',
+          attributes: [],
+          required: Boolean(agentId),
+          include: agentId ? [{ model: Candidate, as: 'candidate', where: { agent_id: agentId }, attributes: [], required: true }] : [],
+        },
+      ],
       group: ['InterviewSlot.location'],
       order: [
         [Sequelize.literal('candidates'), 'DESC'],
@@ -310,8 +456,10 @@ exports.getDashboardStats = async userOrId => {
   });
   const monthly = [];
   const now = new Date();
+  const endYear = year || now.getFullYear();
+  const endMonthZero = (month ? month - 1 : (year ? 11 : now.getMonth()));
   for (let i = 5; i >= 0; i -= 1) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const d = new Date(endYear, endMonthZero - i, 1);
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     monthly.push({ month: ym, label: MONTHS[d.getMonth()], count: byMonth[ym] || 0 });
   }
@@ -339,18 +487,34 @@ exports.getDashboardStats = async userOrId => {
     last_month: monthly[4].count,
     sources: sourceRows.map(r => ({ source_type: r.source_type, count: toNumber(r.count) })),
     professions: professionRows.map(r => ({ name: r.name, count: toNumber(r.count) })),
-    top_agents: topAgents.map(r => ({
-      ...r,
-      candidates: toNumber(r.candidates),
-      selected: toNumber(r.selected),
-      deployed: toNumber(r.deployed),
-    })),
-    top_companies: topCompanies.map(r => ({
-      ...r,
-      drives: toNumber(r.drives),
-      assigned: toNumber(r.assigned),
-      selected: toNumber(r.selected),
-    })),
+    top_agents: topAgents.map(r => {
+      const candidates = toNumber(r.candidates);
+      const selected = toNumber(r.selected);
+      const deployed = toNumber(r.deployed);
+      const selection_rate = pct(selected, candidates);
+      return {
+        ...r,
+        candidates,
+        selected,
+        deployed,
+        rate: selection_rate,
+        selection_rate,
+      };
+    }),
+    top_companies: topCompanies.map(r => {
+      const drives = toNumber(r.drives);
+      const assigned = toNumber(r.assigned);
+      const selected = toNumber(r.selected);
+      const selection_rate = pct(selected, assigned);
+      return {
+        ...r,
+        drives,
+        assigned,
+        selected,
+        rate: selection_rate,
+        selection_rate,
+      };
+    }),
     upcoming_interviews: upcoming.map(r => ({
       ...r,
       days_left: toNumber(r.days_left),

@@ -2,12 +2,14 @@ const AppError = require('../errors/AppError');
 const { fieldFileUrl } = require('../config/uploads');
 const { toBool } = require('../utils/sanitize');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const notificationService = require('./notificationService');
 const {
   Candidate,
   CandidateHiring,
   CandidateInterviewAttempt,
   Interview,
   Company,
+  Agent,
   Op,
   Sequelize,
 } = require('../models');
@@ -163,7 +165,24 @@ exports.createCandidateHiring = async (candidateId, userId, body, files = {}) =>
     { where: { id: candidateId, user_id: userId } },
   );
 
-  return findHiringDetail(created.id);
+  const hiring = await findHiringDetail(created.id);
+  const cand = await Candidate.findByPk(candidateId, {
+    attributes: ['id', 'full_name', 'agent_id'],
+    include: [{ model: Agent, as: 'agent', attributes: ['user_id'], required: false }],
+    raw: true,
+  });
+  const notifyIds = [userId, cand?.['agent.user_id']].filter(Boolean);
+  notificationService.pushRealtimeNotification({
+    userIds: notifyIds,
+    type: nextCandidateStatus === 'DEPLOYED' ? 'CANDIDATE_DEPLOYED' : 'HIRING_CREATED',
+    severity: 'info',
+    icon: nextCandidateStatus === 'DEPLOYED' ? 'airplane' : 'briefcase-outline',
+    title: `${cand?.full_name || 'Candidate'}: ${nextCandidateStatus === 'DEPLOYED' ? 'deployed' : 'hiring added'}`,
+    subtitle: `${hiring?.company_name || ''} • GAMCA ${hiring?.gamca_status || 'PENDING'}`.trim(),
+    tag: nextCandidateStatus,
+    entity: { type: 'candidate', id: Number(candidateId) },
+  });
+  return hiring;
 };
 
 exports.updateCandidateHiring = async (hiringId, userId, body, files = {}) => {
@@ -216,5 +235,23 @@ exports.updateCandidateHiring = async (hiringId, userId, body, files = {}) => {
     );
   }
 
-  return findHiringDetail(hiringId);
+  const hiring = await findHiringDetail(hiringId);
+  const cand = await Candidate.findByPk(existing.candidate_id, {
+    attributes: ['id', 'full_name', 'agent_id'],
+    include: [{ model: Agent, as: 'agent', attributes: ['user_id'], required: false }],
+    raw: true,
+  });
+  const notifyIds = [userId, cand?.['agent.user_id']].filter(Boolean);
+  const deployed = toBool(mark_deployed) || Boolean(ticketUrl);
+  notificationService.pushRealtimeNotification({
+    userIds: notifyIds,
+    type: deployed ? 'CANDIDATE_DEPLOYED' : 'HIRING_UPDATED',
+    severity: gamca_status === 'UNFIT' ? 'high' : 'info',
+    icon: deployed ? 'airplane' : 'medkit-outline',
+    title: `${cand?.full_name || 'Candidate'}: ${deployed ? 'deployed' : 'hiring updated'}`,
+    subtitle: `${hiring?.company_name || ''} • GAMCA ${hiring?.gamca_status || 'PENDING'}`.trim(),
+    tag: deployed ? 'DEPLOYED' : hiring?.gamca_status || null,
+    entity: { type: 'candidate', id: existing.candidate_id },
+  });
+  return hiring;
 };

@@ -8,6 +8,7 @@ module.exports = (sequelize, DataTypes) => {
       password_hash: { type: DataTypes.STRING(255), allowNull: false },
       role: { type: DataTypes.STRING(50), defaultValue: 'admin' },
       role_id: { type: DataTypes.INTEGER, allowNull: true },
+      is_active: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 1 },
     },
     {
       tableName: 'users',

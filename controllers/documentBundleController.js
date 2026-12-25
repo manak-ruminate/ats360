@@ -3,14 +3,14 @@ const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 
 exports.listBundle = asyncHandler(async (req, res) => {
-  const result = await documentBundleService.listBundle(req.params.id, req.user.id, req.query);
+  const result = await documentBundleService.listBundle(req.params.id, req.user, req.query);
   return sendSuccess(res, result);
 });
 
 exports.downloadBundle = asyncHandler(async (req, res) => {
   const result = await documentBundleService.downloadBundle(
     req.params.id,
-    req.user.id,
+    req.user,
     req.body.keys,
   );
   return sendSuccess(res, result);
@@ -20,7 +20,7 @@ exports.generateBundlePdf = asyncHandler(async (req, res) => {
   const keys = req.body?.keys || req.query?.keys;
   const { buffer, filename, pages, skipped } = await documentBundleService.generateBundlePdfBuffer(
     req.params.id,
-    req.user.id,
+    req.user,
     keys,
   );
 

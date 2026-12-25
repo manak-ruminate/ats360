@@ -1,5 +1,6 @@
 const companyService = require('../services/companyService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 exports.getCompanies = asyncHandler(async (req, res) => {
@@ -13,7 +14,8 @@ exports.createCompany = asyncHandler(async (req, res) => {
 });
 
 exports.updateCompany = asyncHandler(async (req, res) => {
-  const data = await companyService.updateCompany(req.params.id, req.user, req.body);
+  const id = resolveRequestId(req, ['id', 'company_id'], 'company id');
+  const data = await companyService.updateCompany(id, req.user, req.body);
   return sendSuccess(res, { message: 'Company updated successfully', data });
 });
 

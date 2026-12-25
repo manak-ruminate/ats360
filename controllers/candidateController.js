@@ -1,6 +1,8 @@
 const candidateService = require('../services/candidateService');
 const videoUploadService = require('../services/videoUploadService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
+const { emitCandidateProfile } = require('../config/socket');
 const { sendSuccess } = require('../utils/response');
 
 exports.getCandidates = asyncHandler(async (req, res) => {
@@ -14,7 +16,11 @@ exports.getCandidatesView = asyncHandler(async (req, res) => {
 });
 
 exports.getCandidateById = asyncHandler(async (req, res) => {
-  const data = await candidateService.getCandidateById(req.params.id, req.user.id);
+  const data = await candidateService.getCandidateById(
+    req.params.id ?? req.query.id ?? null,
+    req.user,
+  );
+  emitCandidateProfile([req.user.id], data);
   return sendSuccess(res, { data });
 });
 
@@ -25,8 +31,9 @@ exports.createCandidate = asyncHandler(async (req, res) => {
 });
 
 exports.updateCandidateDocuments = asyncHandler(async (req, res) => {
+  const id = resolveRequestId(req, ['id', 'candidate_id'], 'candidate id');
   const data = await candidateService.updateCandidateDocuments(
-    req.params.id,
+    id,
     req.user.id,
     req.body,
     req.files,
@@ -42,7 +49,7 @@ exports.deleteCandidate = asyncHandler(async (req, res) => {
 exports.uploadVideoChunk = asyncHandler(async (req, res) => {
   const data = await videoUploadService.uploadVideoChunk({
     userId: req.user.id,
-    candidateId: req.params.id || req.body?.candidate_id || req.query?.candidate_id || null,
+    candidateId: req.params.id || req.body?.candidate_id || req.body?.id || req.query?.candidate_id || req.query?.id || null,
     body: req.body,
     query: req.query,
     files: req.files,
@@ -57,7 +64,7 @@ exports.uploadVideoChunk = asyncHandler(async (req, res) => {
 exports.completeVideoUpload = asyncHandler(async (req, res) => {
   const data = await videoUploadService.completeVideoUpload({
     userId: req.user.id,
-    candidateId: req.params.id || req.body?.candidate_id || req.query?.candidate_id || null,
+    candidateId: req.params.id || req.body?.candidate_id || req.body?.id || req.query?.candidate_id || req.query?.id || null,
     body: req.body,
     query: req.query,
   });

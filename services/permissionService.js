@@ -6,7 +6,11 @@ const { Permission, User, Op, Sequelize } = require('../models');
 const PERMISSION_FIELDS = Permission.PERMISSION_FIELDS;
 
 const extractPermissionUpdates = (body = {}, includeMissingAsZero = false) => {
-  const source = { ...body };
+  const nested =
+    (body?.permissions && typeof body.permissions === 'object' ? body.permissions : null) ||
+    (body?.permission && typeof body.permission === 'object' ? body.permission : null) ||
+    {};
+  const source = { ...body, ...nested };
   if (source.assign_cannndidate_interview === undefined && source.assign_candidate_interview !== undefined) {
     source.assign_cannndidate_interview = source.assign_candidate_interview;
   }
@@ -21,6 +25,7 @@ const extractPermissionUpdates = (body = {}, includeMissingAsZero = false) => {
   });
   return out;
 };
+exports.extractPermissionUpdates = extractPermissionUpdates;
 
 const fetchOneByUserId = async userId => Permission.findOne({
   where: { user_id: Number(userId) },
@@ -42,6 +47,7 @@ const pickPermissionFlags = record => {
   });
   return out;
 };
+exports.pickPermissionFlags = pickPermissionFlags;
 
 exports.listPermissions = async (query = {}) => {
   const { page, limit, offset, search } = parsePagination(query);

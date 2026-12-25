@@ -14,12 +14,34 @@ const {
   CandidateInterviewAttempt,
   CandidateHiring,
   Agent,
+  User,
   Op,
   Sequelize,
   sequelize,
 } = require('../models');
+const { resolveUserContext } = require('./accountUserService');
 const interviewService = require('./interviewService');
 const profileService = require('./profileService');
+const notificationService = require('./notificationService');
+const { emitCandidateProfile } = require('../config/socket');
+
+const resolveCandidateNotifyIds = async (candidate, actorUserId) => {
+  const ids = [actorUserId, candidate?.user_id].filter(Boolean);
+  if (candidate?.agent_id) {
+    const agent = await Agent.findByPk(candidate.agent_id, { attributes: ['user_id'], raw: true });
+    if (agent?.user_id) ids.push(agent.user_id);
+  }
+  const cleanEmail = nz(candidate?.email)?.toLowerCase();
+  if (cleanEmail) {
+    const candUser = await User.findOne({
+      where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+      attributes: ['id'],
+      raw: true,
+    });
+    if (candUser?.id) ids.push(candUser.id);
+  }
+  return [...new Set(ids.map(Number).filter(n => Number.isInteger(n) && n > 0))];
+};
 
 const PASSPORT_FIELDS = [
   'passport_number', 'passport_category', 'surname', 'given_names', 'nationality',
@@ -63,17 +85,90 @@ const loadProfile = async id => {
   return candidate ? candidate.get({ plain: true }) : null;
 };
 
-exports.listCandidates = async (userId, query) => {
-  const { page, limit, offset, search } = parsePagination(query);
-  const status = (query.status || 'ALL').trim();
+const loadCleanProfile = async id => {
+  const candidate = await Candidate.findByPk(id, {
+    attributes: [
+      'id',
+      'candidate_code',
+      'full_name',
+      'phone',
+      'email',
+      'gender',
+      'date_of_birth',
+      'target_country',
+      'profession_applied',
+      'current_status',
+      'source_type',
+      [Sequelize.col('agent.name'), 'agent_name'],
+      'candidate_photo_url',
+      'consent_video_url',
+      'cv_url',
+    ],
+    include: [
+      { model: Agent, as: 'agent', attributes: [], required: false },
+      {
+        model: CandidateDocument,
+        as: 'documents',
+        required: false,
+        attributes: [
+          'passport_number',
+          'passport_category',
+          'surname',
+          'given_names',
+          'nationality',
+          'sex',
+          'date_of_birth',
+          'place_of_birth',
+          'date_of_issue',
+          'passport_expiry',
+          'place_of_issue',
+          'file_number',
+          'father_name',
+          'mother_name',
+          'address',
+          'front_image_url',
+          'back_image_url',
+          'passport_pdf_url',
+        ],
+      },
+    ],
+  });
+  if (!candidate) return null;
+  const plain = candidate.get({ plain: true });
+  return {
+    ...plain,
+    documents: plain.documents || null,
+  };
+};
 
-  const where = { user_id: userId };
-  if (status && status !== 'ALL') {
-    where.current_status = status;
+exports.listCandidates = async (userId, query = {}) => {
+  const { page, limit, offset, search } = parsePagination(query);
+  const status = nz(query.status);
+  const professionApplied = nz(query.profession_applied);
+  const targetCountry = nz(query.target_country);
+  const sourceType = nz(query.source_type);
+  const agentIdRaw = nz(query.agent_id);
+
+  const baseWhere = { user_id: userId };
+  if (professionApplied && professionApplied.toUpperCase() !== 'ALL') {
+    baseWhere.profession_applied = professionApplied;
+  }
+  if (targetCountry && targetCountry.toUpperCase() !== 'ALL') {
+    baseWhere.target_country = targetCountry;
+  }
+  if (sourceType && sourceType.toUpperCase() !== 'ALL') {
+    baseWhere.source_type = sourceType.toUpperCase();
+  }
+  if (agentIdRaw && agentIdRaw.toUpperCase() !== 'ALL') {
+    const agentId = Number(agentIdRaw);
+    if (!Number.isInteger(agentId) || agentId <= 0) {
+      throw new AppError('Valid agent_id is required', 400);
+    }
+    baseWhere.agent_id = agentId;
   }
   if (search) {
     const like = `%${search}%`;
-    where[Op.or] = [
+    baseWhere[Op.or] = [
       { full_name: { [Op.like]: like } },
       { phone: { [Op.like]: like } },
       { candidate_code: { [Op.like]: like } },
@@ -82,27 +177,56 @@ exports.listCandidates = async (userId, query) => {
     ];
   }
 
-  const { count: total, rows } = await Candidate.findAndCountAll({
-    where,
-    include: [
-      { model: Agent, as: 'agent', attributes: [], required: false },
-      { model: CandidateDocument, as: 'documents', attributes: [], required: false },
-    ],
-    attributes: {
+  const where = { ...baseWhere };
+  if (status && status.toUpperCase() !== 'ALL') {
+    where.current_status = status.toUpperCase();
+  }
+
+  const [{ count: total, rows }, kpiRows] = await Promise.all([
+    Candidate.findAndCountAll({
+      where,
       include: [
-        [Sequelize.col('agent.name'), 'agent_name'],
-        [Sequelize.col('agent.channel_type'), 'agent_channel'],
+        { model: Agent, as: 'agent', attributes: [], required: false },
+        { model: CandidateDocument, as: 'documents', attributes: [], required: false },
       ],
-    },
-    subQuery: false,
-    distinct: true,
-    order: [['id', 'DESC']],
-    limit,
-    offset,
+      attributes: {
+        include: [
+          [Sequelize.col('agent.name'), 'agent_name'],
+          [Sequelize.col('agent.channel_type'), 'agent_channel'],
+        ],
+      },
+      subQuery: false,
+      distinct: true,
+      order: [['id', 'DESC']],
+      limit,
+      offset,
+    }),
+    Candidate.findAll({
+      where: baseWhere,
+      include: search ? [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }] : [],
+      attributes: [
+        'current_status',
+        [Sequelize.fn('COUNT', Sequelize.fn('DISTINCT', Sequelize.col('Candidate.id'))), 'count'],
+      ],
+      group: ['Candidate.current_status'],
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
+
+  const kpis = { total: 0, interviewing: 0, selected: 0, deployed: 0 };
+  kpiRows.forEach(r => {
+    const count = Number(r.count) || 0;
+    kpis.total += count;
+    const key = String(r.current_status || '').toLowerCase();
+    if (key === 'interviewing' || key === 'selected' || key === 'deployed') {
+      kpis[key] = count;
+    }
   });
 
   return {
     data: rows.map(r => r.get({ plain: true })),
+    kpis,
     pagination: buildPaginationMeta(page, limit, total, rows.length),
   };
 };
@@ -174,12 +298,78 @@ exports.listCandidatesView = async (userId, query = {}) => {
   };
 };
 
-exports.getCandidateById = async (id, userId) => {
-  const owned = await Candidate.findOne({ where: { id, user_id: userId }, attributes: ['id'] });
+exports.getCandidateById = async (id, userOrId) => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+
+  if (id !== undefined && id !== null && String(id).trim() !== '') {
+    const numericId = Number(id);
+    if (!Number.isInteger(numericId) || numericId <= 0) {
+      throw new AppError('Valid candidate id is required', 400);
+    }
+
+    let where = { id: numericId };
+    if (!isAdmin) {
+      const ownAgent = await Agent.findOne({
+        where: { user_id: userId },
+        attributes: ['id'],
+        raw: true,
+      });
+      where = ownAgent
+        ? { id: numericId, [Op.or]: [{ user_id: userId }, { agent_id: ownAgent.id }] }
+        : { id: numericId, user_id: userId };
+    }
+
+    const owned = await Candidate.findOne({ where, attributes: ['id'], raw: true });
+    if (!owned) {
+      throw new AppError('Candidate not found', 404);
+    }
+    return loadCleanProfile(owned.id);
+  }
+
+  const loginUser =
+    userOrId && typeof userOrId === 'object' && userOrId.email
+      ? userOrId
+      : await User.findByPk(userId, { attributes: ['id', 'email'], raw: true });
+
+  const cleanEmail = nz(loginUser?.email)?.toLowerCase() || null;
+
+  let owned = null;
+  if (cleanEmail) {
+    owned = await Candidate.findOne({
+      where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+      attributes: ['id'],
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+  }
+  if (!owned) {
+    owned = await Candidate.findOne({
+      where: { user_id: userId },
+      attributes: ['id'],
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+  }
+  if (!owned && !isAdmin) {
+    const ownAgent = await Agent.findOne({
+      where: { user_id: userId },
+      attributes: ['id'],
+      raw: true,
+    });
+    if (ownAgent) {
+      owned = await Candidate.findOne({
+        where: { agent_id: ownAgent.id },
+        attributes: ['id'],
+        order: [['id', 'DESC']],
+        raw: true,
+      });
+    }
+  }
+
   if (!owned) {
     throw new AppError('Candidate not found', 404);
   }
-  return loadProfile(id);
+  return loadCleanProfile(owned.id);
 };
 
 exports.deleteCandidate = async (id, userId) => {
@@ -310,7 +500,24 @@ exports.createCandidate = async (userId, body, files = {}) => {
   }
 
   const profile = await loadProfile(candidateId);
-  return bulkCreated ? { ...profile, ...bulkCreated } : profile;
+  const result = bulkCreated ? { ...profile, ...bulkCreated } : profile;
+
+  resolveCandidateNotifyIds(profile, userId)
+    .then(userIds => notificationService.pushRealtimeNotification({
+      userIds,
+      role: 'admin',
+      id: `new-${profile.id}`,
+      type: 'NEW_CANDIDATE',
+      severity: 'info',
+      icon: 'person-add-outline',
+      title: `New candidate: ${profile.full_name}`,
+      subtitle: `${profile.candidate_code} • ${profile.profession_applied || 'General'}`,
+      tag: 'New',
+      entity: { type: 'candidate', id: profile.id },
+    }))
+    .catch(() => {});
+
+  return result;
 };
 
 exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
@@ -374,7 +581,26 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     }
   }
 
-  return loadProfile(id);
+  const updatedProfile = await loadProfile(id);
+
+  resolveCandidateNotifyIds(updatedProfile, userId)
+    .then(async userIds => {
+      notificationService.pushRealtimeNotification({
+        userIds,
+        type: 'CANDIDATE_UPDATED',
+        severity: 'info',
+        icon: 'document-text-outline',
+        title: `${updatedProfile.full_name}: profile updated`,
+        subtitle: `${updatedProfile.candidate_code} • documents/profile updated`,
+        tag: 'Updated',
+        entity: { type: 'candidate', id: updatedProfile.id },
+      });
+      const cleanProfile = await loadCleanProfile(updatedProfile.id);
+      if (cleanProfile) emitCandidateProfile(userIds, cleanProfile);
+    })
+    .catch(() => {});
+
+  return updatedProfile;
 };
 
 exports.deleteCandidate = async (id, userId) => {

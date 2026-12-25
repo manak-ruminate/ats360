@@ -1,6 +1,6 @@
 const AppError = require('../errors/AppError');
 const { fileUrl } = require('../config/uploads');
-const { toIsoTimestamp } = require('../utils/sanitize');
+const { toIsoTimestamp, nz } = require('../utils/sanitize');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
 const {
@@ -71,11 +71,14 @@ const attachAssignedCandidates = async agents => {
   });
 };
 
-exports.listAgents = async (userOrId, query) => {
-  const { userId, isAdmin } = await resolveUserContext(userOrId);
+exports.listAgents = async (_userOrId, query = {}) => {
   const { page, limit, offset, search } = parsePagination(query);
+  const channelType = nz(query.channel_type);
 
-  const where = isAdmin ? {} : { user_id: userId };
+  const where = {};
+  if (channelType && channelType.toUpperCase() !== 'ALL') {
+    where.channel_type = channelType.toUpperCase();
+  }
   if (search) {
     const like = `%${search}%`;
     const esc = sequelize.escape(like);
@@ -89,35 +92,55 @@ exports.listAgents = async (userOrId, query) => {
     ];
   }
 
-  const { count: total, rows } = await Agent.findAndCountAll({
-    where,
-    attributes: {
-      include: [
-        [sequelize.col('user.email'), 'email'],
-        [sequelize.col('user.role'), '_user_role'],
-        [
-          sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL)'),
-          'candidate_count',
+  const [{ count: total, rows }, kpiRow] = await Promise.all([
+    Agent.findAndCountAll({
+      where,
+      attributes: {
+        include: [
+          [sequelize.col('user.email'), 'email'],
+          [sequelize.col('user.role'), '_user_role'],
+          [
+            sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL)'),
+            'candidate_count',
+          ],
+          [
+            sequelize.literal(
+              "(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND c.current_status IN ('SELECTED', 'DEPLOYED'))",
+            ),
+            'selected_count',
+          ],
         ],
+      },
+      include: [{ model: User, as: 'user', attributes: [], required: false }],
+      subQuery: false,
+      distinct: true,
+      order: [['id', 'DESC']],
+      limit,
+      offset,
+      raw: true,
+    }),
+    Agent.findOne({
+      where,
+      attributes: [
+        [Sequelize.fn('COUNT', Sequelize.col('candidates.id')), 'candidates'],
         [
-          sequelize.literal(
-            "(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND c.current_status IN ('SELECTED', 'DEPLOYED'))",
-          ),
-          'selected_count',
+          Sequelize.literal("COALESCE(SUM(candidates.current_status IN ('SELECTED', 'DEPLOYED')), 0)"),
+          'selected',
         ],
       ],
-    },
-    include: [{ model: User, as: 'user', attributes: [], required: false }],
-    subQuery: false,
-    distinct: true,
-    order: [['id', 'DESC']],
-    limit,
-    offset,
-    raw: true,
-  });
+      include: [{ model: Candidate, as: 'candidates', attributes: [], required: false }],
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
 
   return {
     data: await attachAssignedCandidates(rows),
+    kpis: {
+      total,
+      candidates: Number(kpiRow?.candidates) || 0,
+      selected: Number(kpiRow?.selected) || 0,
+    },
     pagination: buildPaginationMeta(page, limit, total, rows.length),
   };
 };
@@ -136,7 +159,7 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
         throw new AppError('Valid agent id is required', 400);
       }
       const agent = await Agent.findByPk(numericId, {
-        attributes: ['id', 'user_id'],
+        // attributes: ['id', 'user_id'],
         raw: true,
       });
       if (!agent) {

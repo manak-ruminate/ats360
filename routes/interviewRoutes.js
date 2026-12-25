@@ -23,6 +23,7 @@ router.put('/interviews/update', protect, validate(validateUpdateInterview), upd
 router.put('/interviews/:id', protect, validate(validateUpdateInterview), updateInterview);
 router.post('/interviews/:id/candidates', protect, assignCandidatesToInterview);
 router.put('/interviews/attempts/status', protect, validate(validateBulkUpdateAttemptStatus), bulkUpdateInterviewAttempts);
+router.put('/interviews/attempts/update', protect, updateInterviewAttempt);
 router.put('/interviews/attempts/:attemptId', protect, updateInterviewAttempt);
 router.get('/candidates/:candidateId/interviews', protect, getCandidateInterviewHistory);
 router.delete('/interviews/:id', protect, deleteInterview);

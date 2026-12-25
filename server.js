@@ -1,7 +1,11 @@
+const http = require('http');
 const mysql = require('mysql2/promise');
 const app = require('./app');
 const { env, validateEnv } = require('./config/env');
 const { runPendingMigrations } = require('./config/runMigrations');
+const { initSocket } = require('./config/socket');
+const { getNotifications, sendSocketNotification } = require('./services/notificationService');
+const { getAppProfile } = require('./services/authService');
 const { sequelize, Sequelize } = require('./models');
 
 const ensureDatabase = async () => {
@@ -28,8 +32,15 @@ const start = async () => {
   await runPendingMigrations(sequelize, Sequelize);
   console.log(`MySQL connected via Sequelize (${env.db.name})`);
 
-  const server = app.listen(env.port, '0.0.0.0', () => {
-    console.log(`Candidate360 API running on http://localhost:${env.port} [${env.nodeEnv}]`);
+  const server = http.createServer(app);
+  initSocket(server, {
+    getNotifications,
+    getUserProfile: getAppProfile,
+    sendNotification: sendSocketNotification,
+  });
+
+  server.listen(env.port, '0.0.0.0', () => {
+    console.log(`Candidate360 API running on http://localhost:${env.port} [${env.nodeEnv}] (Socket.IO enabled)`);
   });
   server.requestTimeout = 10 * 60 * 1000;
   server.keepAliveTimeout = 65 * 1000;

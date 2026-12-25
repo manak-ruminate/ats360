@@ -1,10 +1,7 @@
 exports.validateCreateCompany = req => {
-  const { name, email } = req.body || {};
-  if (!name) {
+  const { name } = req.body || {};
+  if (!name || !String(name).trim()) {
     return 'Company name is required';
-  }
-  if (!email || !String(email).trim()) {
-    return 'Email is required';
   }
   return null;
 };

@@ -1,5 +1,6 @@
 const interviewService = require('../services/interviewService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 exports.getInterviews = asyncHandler(async (req, res) => {
@@ -33,8 +34,9 @@ exports.assignCandidatesToInterview = asyncHandler(async (req, res) => {
 });
 
 exports.updateInterviewAttempt = asyncHandler(async (req, res) => {
+  const attemptId = resolveRequestId(req, ['attemptId', 'attempt_id', 'id'], 'attempt id');
   const data = await interviewService.updateInterviewAttempt(
-    req.params.attemptId,
+    attemptId,
     req.user.id,
     req.body,
   );

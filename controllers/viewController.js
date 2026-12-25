@@ -3,7 +3,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 
 exports.getCandidateView = asyncHandler(async (req, res) => {
-  const data = await viewService.getCandidateView(req.params.id, req.user.id);
+  const data = await viewService.getCandidateView(req.params.id, req.user);
   return sendSuccess(res, { data });
 });
 

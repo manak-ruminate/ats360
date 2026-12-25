@@ -4,12 +4,15 @@ const AppError = require('../errors/AppError');
 const { dirFor, urlToPath } = require('../config/uploads');
 const { buildDocumentsPdf, buildDocumentsPdfBuffer } = require('../utils/scanPdf');
 const { paginateArray } = require('../utils/pagination');
+const { resolveUserContext } = require('./accountUserService');
 const {
+  Agent,
   Candidate,
   CandidateDocument,
   CandidateIdDocument,
   CandidateEducation,
   CandidateExperience,
+  Op,
 } = require('../models');
 
 const ID_LABEL = {
@@ -25,9 +28,22 @@ const LEVEL_LABEL = {
 
 const kindOf = url => (/\.pdf($|\?)/i.test(url) ? 'pdf' : 'image');
 
-const collect = async (candidateId, userId) => {
+const collect = async (candidateId, userOrId) => {
+  const { userId, isAdmin } = await resolveUserContext(userOrId);
+  let where = { id: candidateId };
+  if (!isAdmin) {
+    const ownAgent = await Agent.findOne({
+      where: { user_id: userId },
+      attributes: ['id'],
+      raw: true,
+    });
+    where = ownAgent
+      ? { id: candidateId, [Op.or]: [{ user_id: userId }, { agent_id: ownAgent.id }] }
+      : { id: candidateId, user_id: userId };
+  }
+
   const base = await Candidate.findOne({
-    where: { id: candidateId, user_id: userId },
+    where,
     attributes: ['candidate_photo_url', 'cv_url'],
     raw: true,
   });

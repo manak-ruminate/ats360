@@ -30,7 +30,8 @@
     "pdf-lib": "^1.17.1",
     "pdfkit": "^0.21.0",
     "sequelize": "^6.37.8",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.14",

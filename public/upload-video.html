@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Candidate Video Upload (Chunked)</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px 16px;
+    }
+    .container {
+      max-width: 720px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    h1 {
+      font-size: 1.35rem;
+      margin: 0 0 6px;
+    }
+    h2 {
+      font-size: 1rem;
+      margin: 0 0 12px;
+      color: var(--text);
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin: 0;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    label {
+      display: block;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+    input, select, button {
+      font: inherit;
+      border-radius: 8px;
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 12px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: var(--text);
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--primary);
+    }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 24px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 14px;
+    }
+    .dropzone.dragover {
+      border-color: var(--primary);
+      background: rgba(59, 130, 246, 0.08);
+    }
+    .dropzone input {
+      display: none;
+    }
+    .file-info {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-top: 6px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    button {
+      padding: 10px 16px;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+    .btn-secondary {
+      background: #334155;
+      color: #fff;
+    }
+    .btn-danger {
+      background: var(--danger);
+      color: #fff;
+    }
+    .progress-wrap {
+      margin-top: 16px;
+    }
+    .progress-bar-bg {
+      width: 100%;
+      height: 12px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--primary), var(--success));
+      transition: width 0.15s ease;
+    }
+    .stats {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .status {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      display: none;
+      word-break: break-word;
+    }
+    .status.show { display: block; }
+    .status.ok { background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.4); color: #86efac; }
+    .status.err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; }
+    .status.info { background: rgba(59, 130, 246, 0.14); border: 1px solid rgba(59, 130, 246, 0.4); color: #93c5fd; }
+    .result-box {
+      margin-top: 14px;
+      display: none;
+    }
+    .result-box.show { display: block; }
+    .url-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    video {
+      width: 100%;
+      max-height: 360px;
+      border-radius: 10px;
+      background: #000;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>Candidate Consent Video Uploader</h1>
+      <p class="subtitle">Parallel chunked upload with automatic merge and resume support.</p>
+    </div>
+
+    <div class="card">
+      <h2>1. Authentication</h2>
+      <div class="row">
+        <div>
+          <label for="email">Email (Login to get token)</label>
+          <input id="email" type="email" placeholder="admin@candidate360.com" />
+        </div>
+        <div>
+          <label for="password">Password</label>
+          <input id="password" type="password" placeholder="••••••" />
+        </div>
+      </div>
+      <div class="actions" style="margin-top:0;margin-bottom:12px;">
+        <button id="loginBtn" type="button" class="btn-secondary">Login &amp; Save Token</button>
+      </div>
+      <div>
+        <label for="token">Bearer Token</label>
+        <input id="token" type="text" placeholder="Paste JWT token or login above" />
+      </div>
+      <div id="authStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. Select Candidate &amp; Video</h2>
+      <div class="row">
+        <div>
+          <label for="candidateSelect">Candidate (Optional)</label>
+          <select id="candidateSelect">
+            <option value="">-- No candidate (return video URL only) --</option>
+          </select>
+        </div>
+        <div>
+          <label for="candidateId">Or Candidate ID</label>
+          <input id="candidateId" type="number" min="1" placeholder="e.g. 7" />
+        </div>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="chunkSize">Chunk Size</label>
+          <select id="chunkSize">
+            <option value="262144" selected>256 KB (Fastest / Stable)</option>
+            <option value="524288">512 KB</option>
+            <option value="1048576">1 MB</option>
+          </select>
+        </div>
+        <div>
+          <label for="concurrency">Parallel Chunks</label>
+          <select id="concurrency">
+            <option value="1">1 (Sequential)</option>
+            <option value="2">2</option>
+            <option value="4" selected>4 (Recommended)</option>
+            <option value="6">6</option>
+          </select>
+        </div>
+        <div>
+          <label for="uploadMode">Transfer Mode</label>
+          <select id="uploadMode">
+            <option value="binary" selected>Raw Binary (Fastest)</option>
+            <option value="multipart">Multipart FormData</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="dropzone" class="dropzone">
+        <input id="videoFile" type="file" accept="video/*" />
+        <div><strong>Click to choose a video</strong> or drag &amp; drop here</div>
+        <div id="fileInfo" class="file-info">No file selected</div>
+      </div>
+
+      <div class="actions">
+        <button id="uploadBtn" type="button" class="btn-primary">Upload Video</button>
+        <button id="cancelBtn" type="button" class="btn-danger" disabled>Cancel</button>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-bar-bg">
+          <div id="progressFill" class="progress-bar-fill"></div>
+        </div>
+        <div class="stats">
+          <span id="progressText">0% (0 / 0 chunks)</span>
+          <span id="speedText">0 KB/s • 0.0s</span>
+        </div>
+      </div>
+
+      <div id="uploadStatus" class="status"></div>
+
+      <div id="resultBox" class="result-box">
+        <label for="videoUrlInput">Uploaded Video URL (`consent_video_url`)</label>
+        <div class="url-row">
+          <input id="videoUrlInput" type="text" readonly />
+          <button id="copyUrlBtn" type="button" class="btn-secondary">Copy</button>
+        </div>
+        <video id="videoPreview" controls></video>
+      </div>
+    </div>
+  </div>
+
+  <script src="/upload-video.js" defer></script>
+</body>
+</html>

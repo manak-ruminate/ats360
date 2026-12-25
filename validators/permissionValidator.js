@@ -1,4 +1,6 @@
-const resolveUserId = req => req.params?.userId ?? req.body?.user_id ?? req.query?.user_id;
+const resolveUserId = req => (
+  req.params?.userId ?? req.body?.user_id ?? req.body?.id ?? req.query?.user_id ?? req.query?.id
+);
 
 exports.validateUpsertPermission = req => {
   const userId = resolveUserId(req);

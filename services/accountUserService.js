@@ -3,6 +3,7 @@ const AppError = require('../errors/AppError');
 const { User, Permission, Op } = require('../models');
 
 const normalizeEmail = raw => String(raw || '').trim().toLowerCase();
+exports.normalizeEmail = normalizeEmail;
 
 exports.resolveUserContext = async userOrId => {
   if (userOrId && typeof userOrId === 'object') {
@@ -40,8 +41,10 @@ const assertEmailAvailable = async (email, excludeUserId = null, transaction = n
     throw new AppError('Email is already registered', 409);
   }
 };
+exports.assertEmailAvailable = assertEmailAvailable;
 
-const DEFAULT_USER_PASSWORD = '123';
+const DEFAULT_USER_PASSWORD = '123456';
+exports.DEFAULT_USER_PASSWORD = DEFAULT_USER_PASSWORD;
 
 exports.createLinkedUser = async (transaction, { name, email, password, role, roleId, defaultPermissions = {} }) => {
   const cleanEmail = normalizeEmail(email);

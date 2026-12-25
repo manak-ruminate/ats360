@@ -1,3 +1,5 @@
+const AppError = require('../errors/AppError');
+
 /**
  * Normalize blank values to null while trimming non-empty strings.
  */
@@ -32,4 +34,21 @@ const toIsoTimestamp = val => {
   return s;
 };
 
-module.exports = { nz, toNumber, toBool, toIsoTimestamp };
+/**
+ * Resolve a positive integer resource ID from route params, body payload, or query string.
+ */
+const resolveRequestId = (req, keys = ['id'], label = 'id') => {
+  for (const key of keys) {
+    const val = req.params?.[key] ?? req.body?.[key] ?? req.query?.[key];
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const num = Number(val);
+      if (!Number.isInteger(num) || num <= 0) {
+        throw new AppError(`Valid ${label} is required`, 400);
+      }
+      return num;
+    }
+  }
+  throw new AppError(`Valid ${label} is required`, 400);
+};
+
+module.exports = { nz, toNumber, toBool, toIsoTimestamp, resolveRequestId };

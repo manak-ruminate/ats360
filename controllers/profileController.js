@@ -1,5 +1,6 @@
 const profileService = require('../services/profileService');
 const asyncHandler = require('../utils/asyncHandler');
+const { resolveRequestId } = require('../utils/sanitize');
 const { sendSuccess } = require('../utils/response');
 
 const makeProfileHandlers = kind => ({
@@ -9,9 +10,10 @@ const makeProfileHandlers = kind => ({
   }),
 
   create: asyncHandler(async (req, res) => {
+    const candidateId = resolveRequestId(req, ['candidateId', 'candidate_id', 'id'], 'candidate id');
     const data = await profileService.createEntry(
       kind,
-      req.params.candidateId,
+      candidateId,
       req.user.id,
       req.body,
       req.files,
@@ -20,9 +22,10 @@ const makeProfileHandlers = kind => ({
   }),
 
   createBulk: asyncHandler(async (req, res) => {
+    const candidateId = resolveRequestId(req, ['candidateId', 'candidate_id', 'id'], 'candidate id');
     const data = await profileService.createBulkEntries(
       kind,
-      req.params.candidateId,
+      candidateId,
       req.user.id,
       req.body,
       req.files,
@@ -31,9 +34,10 @@ const makeProfileHandlers = kind => ({
   }),
 
   update: asyncHandler(async (req, res) => {
+    const entryId = resolveRequestId(req, ['entryId', 'entry_id', 'id'], 'entry id');
     const data = await profileService.updateEntry(
       kind,
-      req.params.entryId,
+      entryId,
       req.user.id,
       req.body,
       req.files,
@@ -52,8 +56,9 @@ exports.experience = makeProfileHandlers('experience');
 exports.idDocuments = makeProfileHandlers('idDocuments');
 
 exports.createBulkProfile = asyncHandler(async (req, res) => {
+  const candidateId = resolveRequestId(req, ['candidateId', 'candidate_id', 'id'], 'candidate id');
   const data = await profileService.createBulkProfile(
-    req.params.candidateId,
+    candidateId,
     req.user.id,
     req.body,
     req.files,
