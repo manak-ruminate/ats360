@@ -12,8 +12,18 @@ const {
   CandidateIdDocument,
   CandidateEducation,
   CandidateExperience,
+  CandidateHiring,
   Op,
 } = require('../models');
+
+const HIRING_DOC_FIELDS = [
+  { field: 'interview_form_url', shortKey: 'interview_form', label: 'Interview Form' },
+  { field: 'offer_letter_url', shortKey: 'offer_letter', label: 'Offer Letter' },
+  { field: 'gamca_url', shortKey: 'gamca', label: 'GAMCA Medical' },
+  { field: 'pcc_url', shortKey: 'pcc', label: 'PCC (Police Clearance)' },
+  { field: 'visa_url', shortKey: 'visa', label: 'Visa' },
+  { field: 'ticket_url', shortKey: 'ticket', label: 'Flight Ticket' },
+];
 
 const ID_LABEL = {
   AADHAAR: 'Aadhaar Card',
@@ -49,7 +59,7 @@ const collect = async (candidateId, userOrId) => {
   });
   if (!base) return null;
 
-  const [passport, ids, edu, exp] = await Promise.all([
+  const [passport, ids, edu, exp, hirings] = await Promise.all([
     CandidateDocument.findOne({
       where: { candidate_id: candidateId },
       attributes: ['front_image_url', 'back_image_url'],
@@ -71,6 +81,21 @@ const collect = async (candidateId, userOrId) => {
       where: { candidate_id: candidateId },
       attributes: ['id', 'job_title', 'document_url'],
       order: [['id', 'ASC']],
+      raw: true,
+    }),
+    CandidateHiring.findAll({
+      where: { candidate_id: candidateId },
+      attributes: [
+        'id',
+        'hiring_date',
+        'gamca_url',
+        'interview_form_url',
+        'offer_letter_url',
+        'pcc_url',
+        'visa_url',
+        'ticket_url',
+      ],
+      order: [['hiring_date', 'DESC'], ['id', 'DESC']],
       raw: true,
     }),
   ]);
@@ -96,6 +121,17 @@ const collect = async (candidateId, userOrId) => {
   });
   exp.forEach(d => add(`exp:${d.id}`, 'Experience', d.job_title, d.document_url, `exp:${d.id}`, `Experience: ${d.job_title}`));
 
+  hirings.forEach(h => {
+    const suffix = hirings.length > 1 && h.hiring_date ? ` (${h.hiring_date})` : '';
+    HIRING_DOC_FIELDS.forEach(doc => {
+      const url = h[doc.field];
+      const label = `${doc.label}${suffix}`;
+      add(`hiring:${h.id}:${doc.shortKey}`, 'Hiring', label, url, `hiring:${h.id}:${doc.shortKey}`, label, {
+        shortKey: doc.shortKey,
+      });
+    });
+  });
+
   return out;
 };
 
@@ -113,7 +149,7 @@ const buildPagesForKeys = async (candidateId, userId, keys) => {
   let chosen = all;
   if (Array.isArray(keys)) {
     const wanted = new Set(keys);
-    chosen = all.filter(d => wanted.has(d.key));
+    chosen = all.filter(d => wanted.has(d.key) || (d.shortKey && wanted.has(d.shortKey)));
     if (!chosen.length) {
       throw new AppError('Selected documents were not found', 400);
     }

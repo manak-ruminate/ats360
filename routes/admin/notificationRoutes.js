@@ -5,7 +5,7 @@ const {
   sendNotification,
   markNotificationRead,
   markAllNotificationsRead,
-} = require('../../controllers/notificationController');
+} = require('../../controllers/admin/notificationController');
 
 const router = express.Router();
 

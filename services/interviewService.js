@@ -913,7 +913,9 @@ exports.bulkUpdateInterviewAttempts = async (userId, body = {}) => {
 
   const normalized = items.map(item => ({
     id: Number(item.id ?? item.attempt_id),
-    status: String(item.status || '').trim().toUpperCase(),
+    status: item.status !== undefined && item.status !== null && String(item.status).trim() !== ''
+      ? String(item.status).trim().toUpperCase()
+      : undefined,
     remarks: item.remarks,
     offer_accepted: item.offer_accepted,
   }));

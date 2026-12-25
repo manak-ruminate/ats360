@@ -1,6 +1,6 @@
 const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
-const { getOptions, createOption } = require('../../controllers/optionsController');
+const { getOptions, createOption } = require('../../controllers/admin/optionsController');
 const { validate } = require('../../middleware/validateMiddleware');
 const { validateCreateOption } = require('../../validators/optionsValidator');
 

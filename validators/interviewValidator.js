@@ -80,12 +80,20 @@ exports.validateBulkUpdateAttemptStatus = req => {
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i] || {};
     const id = item.id ?? item.attempt_id;
-    const status = String(item.status || '').trim().toUpperCase();
+    const hasStatus = item.status !== undefined && item.status !== null && String(item.status).trim() !== '';
+    const hasOfferAccepted = item.offer_accepted !== undefined;
+    const hasRemarks = item.remarks !== undefined;
     if (!Number.isInteger(Number(id)) || Number(id) <= 0) {
       return `Valid attempt id is required at item ${i + 1}`;
     }
-    if (!ATTEMPT_STATUSES.includes(status)) {
-      return `Invalid status at item ${i + 1}. Allowed: ${ATTEMPT_STATUSES.join(', ')}`;
+    if (!hasStatus && !hasOfferAccepted && !hasRemarks) {
+      return `Provide status, offer_accepted, or remarks at item ${i + 1}`;
+    }
+    if (hasStatus) {
+      const status = String(item.status).trim().toUpperCase();
+      if (!ATTEMPT_STATUSES.includes(status)) {
+        return `Invalid status at item ${i + 1}. Allowed: ${ATTEMPT_STATUSES.join(', ')}`;
+      }
     }
   }
   return null;

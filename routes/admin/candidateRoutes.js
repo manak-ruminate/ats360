@@ -13,7 +13,7 @@ const {
   uploadVideoChunk,
   completeVideoUpload,
   getVideoUploadStatus,
-} = require('../../controllers/candidateController');
+} = require('../../controllers/admin/candidateController');
 
 const router = express.Router();
 

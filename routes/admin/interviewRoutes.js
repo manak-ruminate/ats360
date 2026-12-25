@@ -12,7 +12,7 @@ const {
   bulkUpdateInterviewAttempts,
   getCandidateInterviewHistory,
   deleteInterview,
-} = require('../../controllers/interviewController');
+} = require('../../controllers/admin/interviewController');
 
 const router = express.Router();
 

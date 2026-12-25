@@ -193,6 +193,7 @@ exports.listCandidates = async (userId, query = {}) => {
         include: [
           [Sequelize.col('agent.name'), 'agent_name'],
           [Sequelize.col('agent.channel_type'), 'agent_channel'],
+          [Sequelize.col('documents.passport_number'), 'passport_number'],
         ],
       },
       subQuery: false,

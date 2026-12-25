@@ -5,7 +5,7 @@ const {
   getAgentView,
   getCompanyView,
   getInterviewView,
-} = require('../../controllers/viewController');
+} = require('../../controllers/admin/viewController');
 
 const router = express.Router();
 

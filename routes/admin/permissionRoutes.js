@@ -9,7 +9,7 @@ const {
   getPermissionByUser,
   createOrUpdatePermission,
   deletePermission,
-} = require('../../controllers/permissionController');
+} = require('../../controllers/admin/permissionController');
 
 const router = express.Router();
 

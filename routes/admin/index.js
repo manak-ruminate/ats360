@@ -18,21 +18,21 @@ const adminRoutes = require('./adminRoutes');
 const { protect, requireAdmin } = require('../../middleware/authMiddleware');
 const { validate } = require('../../middleware/validateMiddleware');
 const { validateUpdateDevice, validateUpdateLog } = require('../../validators/deviceLogValidator');
-const { getCandidatesView } = require('../../controllers/candidateController');
-const { getAppPermissions } = require('../../controllers/permissionController');
-const { getAppProfile } = require('../../controllers/authController');
+const { getCandidatesView } = require('../../controllers/admin/candidateController');
+const { getAppPermissions } = require('../../controllers/admin/permissionController');
+const { getAppProfile } = require('../../controllers/admin/authController');
 const {
   getDevices,
   getUserDevices,
   updateDevice,
   getLogInfo,
   updateLogInfo,
-} = require('../../controllers/deviceLogController');
+} = require('../../controllers/admin/deviceLogController');
 const {
   getAgentCandidates,
   getAgentCandidateById,
   getAppAgentDashboard,
-} = require('../../controllers/agentController');
+} = require('../../controllers/admin/agentController');
 
 const router = express.Router();
 

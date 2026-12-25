@@ -1,7 +1,7 @@
 const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
-const { getDashboardStats } = require('../../controllers/dashboardController');
-const { getAgentDashboard } = require('../../controllers/agentController');
+const { getDashboardStats } = require('../../controllers/admin/dashboardController');
+const { getAgentDashboard } = require('../../controllers/admin/agentController');
 
 const router = express.Router();
 

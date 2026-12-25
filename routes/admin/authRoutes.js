@@ -1,5 +1,5 @@
 const express = require('express');
-const { login } = require('../../controllers/authController');
+const { login } = require('../../controllers/admin/authController');
 const { validate } = require('../../middleware/validateMiddleware');
 const { validateLogin } = require('../../validators/authValidator');
 

@@ -10,7 +10,7 @@ const {
   createAgent,
   updateAgent,
   deleteAgent,
-} = require('../../controllers/agentController');
+} = require('../../controllers/admin/agentController');
 
 const router = express.Router();
 

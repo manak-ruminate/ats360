@@ -1,7 +1,7 @@
 const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
 const { entryUpload } = require('../../config/uploads');
-const { education, experience, idDocuments, createBulkProfile } = require('../../controllers/profileController');
+const { education, experience, idDocuments, createBulkProfile } = require('../../controllers/admin/profileController');
 
 const router = express.Router();
 

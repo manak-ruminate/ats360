@@ -7,7 +7,7 @@ const {
   getCandidateHirings,
   createCandidateHiring,
   updateCandidateHiring,
-} = require('../../controllers/hiringController');
+} = require('../../controllers/admin/hiringController');
 
 const router = express.Router();
 

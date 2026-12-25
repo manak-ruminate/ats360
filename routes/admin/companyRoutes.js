@@ -1,6 +1,6 @@
 const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
-const { getCompanies, createCompany, updateCompany, deleteCompany } = require('../../controllers/companyController');
+const { getCompanies, createCompany, updateCompany, deleteCompany } = require('../../controllers/admin/companyController');
 
 const router = express.Router();
 

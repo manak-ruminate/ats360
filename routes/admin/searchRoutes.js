@@ -1,6 +1,6 @@
 const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
-const { globalSearch } = require('../../controllers/searchController');
+const { globalSearch } = require('../../controllers/admin/searchController');
 
 const router = express.Router();
 

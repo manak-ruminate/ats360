@@ -16,8 +16,6 @@ const bundleRoutes = require('./bundleRoutes');
 const permissionRoutes = require('./permissionRoutes');
 const adminRoutes = require('./adminRoutes');
 const adminFolderRoutes = require('./admin');
-const agentFolderRoutes = require('./agent');
-const candidateFolderRoutes = require('./candidate');
 const { protect, requireAdmin } = require('../middleware/authMiddleware');
 const { validate } = require('../middleware/validateMiddleware');
 const { validateUpdateDevice, validateUpdateLog } = require('../validators/deviceLogValidator');
@@ -100,7 +98,5 @@ router.use('/permissions', permissionRoutes);
 router.get('/app/permissions', protect, getAppPermissions);
 router.get('/app/profile', protect, getAppProfile);
 router.use('/admin', adminFolderRoutes);
-router.use('/agent', agentFolderRoutes);
-router.use('/candidate', candidateFolderRoutes);
 
 module.exports = router;

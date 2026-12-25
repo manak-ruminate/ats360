@@ -2,7 +2,7 @@ const express = require('express');
 const { protect } = require('../../middleware/authMiddleware');
 const { validate } = require('../../middleware/validateMiddleware');
 const { validateDownloadBundle, validateGenerateBundle } = require('../../validators/bundleValidator');
-const { listBundle, downloadBundle, generateBundlePdf } = require('../../controllers/documentBundleController');
+const { listBundle, downloadBundle, generateBundlePdf } = require('../../controllers/admin/documentBundleController');
 
 const router = express.Router();
 
