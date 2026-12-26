@@ -8,6 +8,29 @@ exports.getInterviews = asyncHandler(async (req, res) => {
   return sendSuccess(res, result);
 });
 
+exports.getInterviewOptions = asyncHandler(async (req, res) => {
+  const result = await interviewService.listInterviewOptions(req.query);
+  return sendSuccess(res, result);
+});
+
+exports.getInterviewSlotCandidates = asyncHandler(async (req, res) => {
+  const params = {
+    ...(req.query || {}),
+    ...(req.body || {}),
+    ...(req.params?.id ? { interview_id: req.params.id } : {}),
+  };
+  const result = await interviewService.getInterviewSlotCandidates(params);
+  return sendSuccess(res, result);
+});
+
+exports.updateInterviewSlotCandidate = asyncHandler(async (req, res) => {
+  const result = await interviewService.updateInterviewSlotCandidate({
+    ...(req.query || {}),
+    ...(req.body || {}),
+  });
+  return sendSuccess(res, { message: 'Candidate interview slot updated successfully', ...result });
+});
+
 exports.getInterviewById = asyncHandler(async (req, res) => {
   const data = await interviewService.getInterviewById(req.params.id, req.user.id);
   return sendSuccess(res, { data });

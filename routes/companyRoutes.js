@@ -8,6 +8,9 @@ router.use(protect);
 router.get('/', getCompanies);
 router.post('/add', createCompany);
 router.put('/update', updateCompany);
+router.put('/update/:id', updateCompany);
+router.post('/update', updateCompany);
+router.post('/update/:id', updateCompany);
 router.delete('/delete/:id', deleteCompany);
 
 module.exports = router;

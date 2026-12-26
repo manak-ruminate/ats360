@@ -4,6 +4,9 @@ const { validate } = require('../../middleware/validateMiddleware');
 const { validateCreateInterview, validateUpdateInterview, validateBulkUpdateAttemptStatus } = require('../../validators/interviewValidator');
 const {
   getInterviews,
+  getInterviewOptions,
+  getInterviewSlotCandidates,
+  updateInterviewSlotCandidate,
   getInterviewById,
   createInterview,
   updateInterview,
@@ -17,6 +20,11 @@ const {
 const router = express.Router();
 
 router.get('/interviews', protect, getInterviews);
+router.get('/interview-options', protect, getInterviewOptions);
+router.get('/interviews/options', protect, getInterviewOptions);
+router.get('/interview-slot-candidates', protect, getInterviewSlotCandidates);
+router.post('/interview-slot-candidates', protect, updateInterviewSlotCandidate);
+router.put('/interview-slot-candidates', protect, updateInterviewSlotCandidate);
 router.get('/interviews/:id', protect, getInterviewById);
 router.post('/interviews/add', protect, validate(validateCreateInterview), createInterview);
 router.put('/interviews/update', protect, validate(validateUpdateInterview), updateInterview);

@@ -20,13 +20,15 @@ const HIRING_INCLUDE = [
     as: 'attempt',
     attributes: [],
     required: true,
+    paranoid: false,
     include: [
       {
         model: Interview,
         as: 'interview',
         attributes: [],
         required: true,
-        include: [{ model: Company, as: 'company', attributes: [], required: true }],
+        paranoid: false,
+        include: [{ model: Company, as: 'company', attributes: [], required: true, paranoid: false }],
       },
     ],
   },
@@ -38,6 +40,7 @@ const HIRING_ATTRS = {
     [Sequelize.col('attempt.interview.title'), 'interview_title'],
     [Sequelize.col('attempt.interview.country'), 'deployment_country'],
     [Sequelize.col('attempt.interview.interview_date'), 'interview_date'],
+    [Sequelize.col('attempt.interview.deleted_at'), 'interview_deleted_at'],
     [Sequelize.col('attempt.interview.company.name'), 'company_name'],
     [Sequelize.col('attempt.interview.company.code'), 'company_code'],
   ],
@@ -50,9 +53,8 @@ const findHiringDetail = id => CandidateHiring.findOne({
   raw: true,
 });
 
-exports.getCandidateHirings = async (candidateId, userId, query = {}) => {
-  const candidate = await Candidate.findOne({
-    where: { id: candidateId, user_id: userId },
+exports.getCandidateHirings = async (candidateId, _userId, query = {}) => {
+  const candidate = await Candidate.findByPk(candidateId, {
     attributes: ['id'],
   });
   if (!candidate) {
@@ -78,24 +80,8 @@ exports.getCandidateHirings = async (candidateId, userId, query = {}) => {
   const { count: total, rows } = await CandidateHiring.findAndCountAll({
     where,
     attributes: HIRING_ATTRS,
-    include: [
-      {
-        model: CandidateInterviewAttempt,
-        as: 'attempt',
-        attributes: [],
-        required: true,
-        include: [
-          {
-            model: Interview,
-            as: 'interview',
-            where: { user_id: userId },
-            attributes: [],
-            required: true,
-            include: [{ model: Company, as: 'company', attributes: [], required: true }],
-          },
-        ],
-      },
-    ],
+    include: HIRING_INCLUDE,
+    paranoid: false,
     subQuery: false,
     distinct: true,
     order: [
@@ -108,7 +94,10 @@ exports.getCandidateHirings = async (candidateId, userId, query = {}) => {
   });
 
   return {
-    data: rows,
+    data: rows.map(r => ({
+      ...r,
+      is_interview_deleted: Boolean(r.interview_deleted_at),
+    })),
     pagination: buildPaginationMeta(page, limit, total, rows.length),
   };
 };

@@ -7,6 +7,7 @@ const {
   InterviewSlot,
   CandidateInterviewAttempt,
   Candidate,
+  CandidateDocument,
   Agent,
   Company,
   MasterOption,
@@ -119,7 +120,7 @@ const assignCandidates = async (transaction, userId, interviewId, slotId, candid
       transaction,
     });
 
-    const [, created] = await CandidateInterviewAttempt.findOrCreate({
+    const [attempt, created] = await CandidateInterviewAttempt.findOrCreate({
       where: { candidate_id: candidateId },
       defaults: {
         interview_id: interviewId,
@@ -131,6 +132,21 @@ const assignCandidates = async (transaction, userId, interviewId, slotId, candid
     });
 
     if (created) {
+      assigned++;
+      if (candidate.current_status === 'NEW') {
+        await candidate.update({ current_status: 'INTERVIEWING' }, { transaction });
+      }
+    } else if (
+      Number(attempt.interview_id) !== Number(interviewId) ||
+      Number(attempt.slot_id || 0) !== Number(slotId || 0)
+    ) {
+      await attempt.update(
+        {
+          interview_id: interviewId,
+          slot_id: slotId || null,
+        },
+        { transaction },
+      );
       assigned++;
       if (candidate.current_status === 'NEW') {
         await candidate.update({ current_status: 'INTERVIEWING' }, { transaction });
@@ -372,7 +388,7 @@ const checkDateClash = async (userId, dates, excludeInterviewId = null) => {
   }
 };
 
-const assertAssignableCandidates = async (transaction, userId, candidateIds, excludeInterviewId = null) => {
+const assertAssignableCandidates = async (transaction, userId, candidateIds) => {
   if (!candidateIds.length) return;
   const ownedCands = await Candidate.findAll({
     where: { id: { [Op.in]: candidateIds }, user_id: userId },
@@ -382,24 +398,6 @@ const assertAssignableCandidates = async (transaction, userId, candidateIds, exc
   });
   if (ownedCands.length !== candidateIds.length) {
     throw new AppError('Selected candidate not found', 404);
-  }
-
-  const attemptWhere = { candidate_id: { [Op.in]: candidateIds } };
-  if (excludeInterviewId) {
-    attemptWhere.interview_id = { [Op.ne]: Number(excludeInterviewId) };
-  }
-  const existingAttempt = await CandidateInterviewAttempt.findOne({
-    where: attemptWhere,
-    attributes: ['candidate_id', [Sequelize.col('candidate.full_name'), 'full_name']],
-    include: [{ model: Candidate, as: 'candidate', attributes: [], required: true }],
-    transaction,
-    raw: true,
-  });
-  if (existingAttempt) {
-    throw new AppError(
-      `${existingAttempt.full_name || 'Selected candidate'} is already assigned to another interview`,
-      409,
-    );
   }
 };
 
@@ -808,22 +806,20 @@ const applyAttemptUpdate = async (attempt, userId, { status, remarks, offer_acce
     { transaction },
   );
 
-  if (nextStatus === 'SELECTED') {
+  const candidateStatusMap = {
+    SELECTED: 'SELECTED',
+    REJECTED: 'REJECTED',
+    PENDING: 'INTERVIEWING',
+    ABSENT: 'INTERVIEWING',
+  };
+  const nextCandidateStatus = candidateStatusMap[nextStatus];
+  if (nextCandidateStatus) {
     await Candidate.update(
-      { current_status: 'SELECTED' },
-      {
-        where: { id: attempt.candidate_id, user_id: userId, current_status: { [Op.ne]: 'DEPLOYED' } },
-        transaction,
-      },
-    );
-  } else if (nextStatus === 'REJECTED') {
-    await Candidate.update(
-      { current_status: 'REJECTED' },
+      { current_status: nextCandidateStatus },
       {
         where: {
           id: attempt.candidate_id,
-          user_id: userId,
-          current_status: { [Op.notIn]: ['SELECTED', 'DEPLOYED'] },
+          current_status: { [Op.ne]: 'DEPLOYED' },
         },
         transaction,
       },
@@ -841,6 +837,7 @@ const fetchEnrichedAttempts = async attemptIds => {
         [Sequelize.col('interview.country'), 'country'],
         [Sequelize.col('interview.company.name'), 'company_name'],
         [Sequelize.col('slot.location'), 'slot_location'],
+        [Sequelize.col('candidate.current_status'), 'candidate_current_status'],
         [
           Sequelize.fn(
             'DATE_FORMAT',
@@ -860,6 +857,7 @@ const fetchEnrichedAttempts = async attemptIds => {
         include: [{ model: Company, as: 'company', attributes: [], required: true }],
       },
       { model: InterviewSlot, as: 'slot', attributes: [], required: false },
+      { model: Candidate, as: 'candidate', attributes: [], required: false },
     ],
     order: [['id', 'ASC']],
     raw: true,
@@ -982,6 +980,7 @@ exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) =
       include: [
         [Sequelize.col('interview.title'), 'interview_title'],
         [Sequelize.col('interview.country'), 'country'],
+        [Sequelize.col('interview.deleted_at'), 'interview_deleted_at'],
         [Sequelize.col('interview.company.name'), 'company_name'],
         [Sequelize.col('interview.company.code'), 'company_code'],
         [Sequelize.col('slot.location'), 'slot_location'],
@@ -999,13 +998,14 @@ exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) =
       {
         model: Interview,
         as: 'interview',
-        where: { user_id: userId },
         attributes: [],
         required: true,
-        include: [{ model: Company, as: 'company', attributes: [], required: true }],
+        paranoid: false,
+        include: [{ model: Company, as: 'company', attributes: [], required: true, paranoid: false }],
       },
-      { model: InterviewSlot, as: 'slot', attributes: [], required: false },
+      { model: InterviewSlot, as: 'slot', attributes: [], required: false, paranoid: false },
     ],
+    paranoid: false,
     subQuery: false,
     distinct: true,
     order: [
@@ -1018,8 +1018,408 @@ exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) =
   });
 
   return {
-    data: rows,
+    data: rows.map(r => ({
+      ...r,
+      is_deleted: Boolean(r.deleted_at || r.interview_deleted_at),
+    })),
     pagination: buildPaginationMeta(page, limit, total, rows.length),
+  };
+};
+
+exports.listInterviewOptions = async (query = {}) => {
+  const companyIdRaw = nz(query.company_id);
+  const country = nz(query.country);
+  const search = nz(query.search);
+
+  const where = {};
+  if (companyIdRaw && companyIdRaw.toUpperCase() !== 'ALL') {
+    const companyId = Number(companyIdRaw);
+    if (!Number.isInteger(companyId) || companyId <= 0) {
+      throw new AppError('Valid company_id is required', 400);
+    }
+    where.company_id = companyId;
+  }
+  if (country && country.toUpperCase() !== 'ALL') {
+    where.country = country;
+  }
+  if (search) {
+    const like = `%${search}%`;
+    where[Op.or] = [
+      { title: { [Op.like]: like } },
+      { country: { [Op.like]: like } },
+      { '$company.name$': { [Op.like]: like } },
+      sequelize.literal(
+        `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.deleted_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
+      ),
+    ];
+  }
+
+  const rows = await Interview.findAll({
+    where,
+    attributes: [
+      'id',
+      [Sequelize.col('company.name'), 'company_name'],
+      'title',
+      'country',
+    ],
+    include: [{ model: Company, as: 'company', attributes: [], required: true }],
+    order: [
+      ['interview_date', 'DESC'],
+      ['id', 'DESC'],
+    ],
+    raw: true,
+  });
+
+  if (!rows.length) {
+    return { data: [] };
+  }
+
+  const slots = await InterviewSlot.findAll({
+    where: { interview_id: { [Op.in]: rows.map(r => r.id) } },
+    attributes: [
+      'id',
+      'interview_id',
+      'location',
+      [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'interview_date'],
+    ],
+    order: [
+      ['interview_date', 'ASC'],
+      ['id', 'ASC'],
+    ],
+    raw: true,
+  });
+
+  const slotsByInterview = {};
+  slots.forEach(({ id, interview_id, location, interview_date }) => {
+    (slotsByInterview[interview_id] = slotsByInterview[interview_id] || []).push({
+      id,
+      location,
+      interview_date,
+    });
+  });
+
+  return {
+    data: rows.map(row => ({
+      ...row,
+      slots: slotsByInterview[row.id] || [],
+    })),
+  };
+};
+
+exports.getInterviewSlotCandidates = async (params = {}) => {
+  const interviewId = Number(params.interview_id);
+  if (!Number.isInteger(interviewId) || interviewId <= 0) {
+    throw new AppError('Valid interview_id is required', 400);
+  }
+
+  const rawSlotId = nz(params.slot_id);
+  let slotId = null;
+  if (rawSlotId && rawSlotId.toUpperCase() !== 'ALL') {
+    slotId = Number(rawSlotId);
+    if (!Number.isInteger(slotId) || slotId <= 0) {
+      throw new AppError('Valid slot_id is required', 400);
+    }
+  }
+
+  const interview = await Interview.findOne({
+    where: { id: interviewId },
+    attributes: [
+      'id',
+      'company_id',
+      'title',
+      'country',
+      [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
+      [Sequelize.col('company.name'), 'company_name'],
+      [Sequelize.col('company.code'), 'company_code'],
+    ],
+    include: [{ model: Company, as: 'company', attributes: [], required: true }],
+    raw: true,
+  });
+  if (!interview) {
+    throw new AppError('Interview drive not found', 404);
+  }
+
+  let slot = null;
+  if (slotId !== null) {
+    slot = await InterviewSlot.findOne({
+      where: { id: slotId, interview_id: interviewId },
+      attributes: [
+        'id',
+        'interview_id',
+        'location',
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'interview_date'],
+      ],
+      raw: true,
+    });
+    if (!slot) {
+      throw new AppError('Interview slot not found', 404);
+    }
+  }
+
+  const { page, limit, offset, search } = parsePagination(params, 50);
+  const status = nz(params.status);
+
+  const baseWhere = {
+    interview_id: interviewId,
+    ...(slotId !== null ? { slot_id: slotId } : {}),
+  };
+  if (search) {
+    const like = `%${search}%`;
+    baseWhere[Op.or] = [
+      { '$candidate.full_name$': { [Op.like]: like } },
+      { '$candidate.phone$': { [Op.like]: like } },
+      { '$candidate.candidate_code$': { [Op.like]: like } },
+      { '$candidate.profession_applied$': { [Op.like]: like } },
+      { '$candidate->documents.passport_number$': { [Op.like]: like } },
+    ];
+  }
+
+  const where = { ...baseWhere };
+  if (status && status.toUpperCase() !== 'ALL') {
+    where.status = status.toUpperCase();
+  }
+
+  const [{ count: total, rows }, kpiRows] = await Promise.all([
+    CandidateInterviewAttempt.findAndCountAll({
+      where,
+      attributes: [
+        ['id', 'attempt_id'],
+        'interview_id',
+        'slot_id',
+        'attempt_number',
+        'status',
+        'offer_accepted',
+        'remarks',
+        [Sequelize.col('slot.location'), 'slot_location'],
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('slot.interview_date'), '%Y-%m-%d'), 'slot_date'],
+        [Sequelize.col('candidate.id'), 'id'],
+        [Sequelize.col('candidate.id'), 'candidate_id'],
+        [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
+        [Sequelize.col('candidate.full_name'), 'full_name'],
+        [Sequelize.col('candidate.phone'), 'phone'],
+        [Sequelize.col('candidate.email'), 'email'],
+        [Sequelize.col('candidate.gender'), 'gender'],
+        [Sequelize.col('candidate.date_of_birth'), 'date_of_birth'],
+        [Sequelize.col('candidate.target_country'), 'target_country'],
+        [Sequelize.col('candidate.profession_applied'), 'profession_applied'],
+        [Sequelize.col('candidate.source_type'), 'source_type'],
+        [Sequelize.col('candidate.agent_id'), 'agent_id'],
+        [Sequelize.col('candidate.agent.name'), 'agent_name'],
+        [Sequelize.col('candidate.agent.channel_type'), 'agent_channel'],
+        [Sequelize.col('candidate.documents.passport_number'), 'passport_number'],
+        [Sequelize.col('candidate.candidate_photo_url'), 'candidate_photo_url'],
+        [Sequelize.col('candidate.consent_video_url'), 'consent_video_url'],
+        [Sequelize.col('candidate.cv_url'), 'cv_url'],
+        [Sequelize.col('candidate.current_status'), 'current_status'],
+      ],
+      include: [
+        {
+          model: Candidate,
+          as: 'candidate',
+          attributes: [],
+          required: true,
+          include: [
+            { model: Agent, as: 'agent', attributes: [], required: false },
+            { model: CandidateDocument, as: 'documents', attributes: [], required: false },
+          ],
+        },
+        { model: InterviewSlot, as: 'slot', attributes: [], required: false },
+      ],
+      subQuery: false,
+      distinct: true,
+      order: [['id', 'ASC']],
+      limit,
+      offset,
+      raw: true,
+    }),
+    CandidateInterviewAttempt.findAll({
+      where: baseWhere,
+      attributes: [
+        'status',
+        [Sequelize.fn('COUNT', Sequelize.col('CandidateInterviewAttempt.id')), 'count'],
+      ],
+      include: search
+        ? [
+            {
+              model: Candidate,
+              as: 'candidate',
+              attributes: [],
+              required: true,
+              include: [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }],
+            },
+          ]
+        : [],
+      group: ['CandidateInterviewAttempt.status'],
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
+
+  const kpis = { total: 0, pending: 0, selected: 0, rejected: 0, absent: 0 };
+  kpiRows.forEach(r => {
+    const count = Number(r.count) || 0;
+    kpis.total += count;
+    const key = String(r.status || '').toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(kpis, key)) {
+      kpis[key] = count;
+    }
+  });
+
+  return {
+    interview,
+    slot,
+    data: rows.map(r => ({ ...r, offer_accepted: Boolean(r.offer_accepted) })),
+    kpis,
+    pagination: buildPaginationMeta(page, limit, total, rows.length),
+  };
+};
+
+exports.updateInterviewSlotCandidate = async (body = {}) => {
+  const interviewId = Number(body.interview_id);
+  if (!Number.isInteger(interviewId) || interviewId <= 0) {
+    throw new AppError('Valid interview_id is required', 400);
+  }
+
+  const slotId = Number(body.slot_id);
+  if (!Number.isInteger(slotId) || slotId <= 0) {
+    throw new AppError('Valid slot_id is required', 400);
+  }
+
+  const isMulti = Array.isArray(body.candidate_ids);
+  const candidateIds = parseCandidateIds(body.candidate_id, body.candidate_ids);
+  if (!candidateIds.length) {
+    throw new AppError('Valid candidate_id is required', 400);
+  }
+
+  const [interview, slot, candidates] = await Promise.all([
+    Interview.findOne({
+      where: { id: interviewId },
+      attributes: [
+        'id',
+        'company_id',
+        'title',
+        'country',
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
+        [Sequelize.col('company.name'), 'company_name'],
+        [Sequelize.col('company.code'), 'company_code'],
+      ],
+      include: [{ model: Company, as: 'company', attributes: [], required: true }],
+      raw: true,
+    }),
+    InterviewSlot.findOne({
+      where: { id: slotId, interview_id: interviewId },
+      attributes: [
+        'id',
+        'interview_id',
+        'location',
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'interview_date'],
+      ],
+      raw: true,
+    }),
+    Candidate.findAll({
+      where: { id: { [Op.in]: candidateIds } },
+      attributes: ['id', 'current_status'],
+    }),
+  ]);
+
+  if (!interview) {
+    throw new AppError('Interview drive not found', 404);
+  }
+  if (!slot) {
+    throw new AppError('Interview slot not found', 404);
+  }
+  if (candidates.length !== candidateIds.length) {
+    const foundSet = new Set(candidates.map(c => c.id));
+    const missing = candidateIds.filter(id => !foundSet.has(id));
+    throw new AppError(`Candidate not found: ${missing.join(', ')}`, 404);
+  }
+
+  const attemptIds = [];
+  await sequelize.transaction(async transaction => {
+    for (const candidate of candidates) {
+      await CandidateInterviewAttempt.destroy({
+        where: { candidate_id: candidate.id, deleted_at: { [Op.ne]: null } },
+        force: true,
+        paranoid: false,
+        transaction,
+      });
+
+      const existing = await CandidateInterviewAttempt.findOne({
+        where: { candidate_id: candidate.id },
+        transaction,
+      });
+
+      if (existing) {
+        await existing.update(
+          {
+            interview_id: interviewId,
+            slot_id: slotId,
+            ...(body.status !== undefined && String(body.status).trim() !== ''
+              ? { status: String(body.status).trim().toUpperCase() }
+              : {}),
+            ...(body.remarks !== undefined ? { remarks: body.remarks } : {}),
+          },
+          { transaction },
+        );
+        attemptIds.push(existing.id);
+      } else {
+        const created = await CandidateInterviewAttempt.create(
+          {
+            interview_id: interviewId,
+            candidate_id: candidate.id,
+            slot_id: slotId,
+            status:
+              body.status !== undefined && String(body.status).trim() !== ''
+                ? String(body.status).trim().toUpperCase()
+                : 'PENDING',
+            remarks: body.remarks !== undefined ? body.remarks : null,
+          },
+          { transaction },
+        );
+        attemptIds.push(created.id);
+      }
+
+      if (candidate.current_status === 'NEW') {
+        await candidate.update({ current_status: 'INTERVIEWING' }, { transaction });
+      }
+    }
+  });
+
+  const updated = await CandidateInterviewAttempt.findAll({
+    where: { id: { [Op.in]: attemptIds } },
+    attributes: [
+      ['id', 'attempt_id'],
+      'interview_id',
+      'slot_id',
+      'attempt_number',
+      'status',
+      'offer_accepted',
+      'remarks',
+      [Sequelize.col('slot.location'), 'slot_location'],
+      [Sequelize.fn('DATE_FORMAT', Sequelize.col('slot.interview_date'), '%Y-%m-%d'), 'slot_date'],
+      [Sequelize.col('candidate.id'), 'id'],
+      [Sequelize.col('candidate.id'), 'candidate_id'],
+      [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
+      [Sequelize.col('candidate.full_name'), 'full_name'],
+      [Sequelize.col('candidate.phone'), 'phone'],
+      [Sequelize.col('candidate.email'), 'email'],
+      [Sequelize.col('candidate.profession_applied'), 'profession_applied'],
+      [Sequelize.col('candidate.target_country'), 'target_country'],
+      [Sequelize.col('candidate.current_status'), 'current_status'],
+    ],
+    include: [
+      { model: Candidate, as: 'candidate', attributes: [], required: true },
+      { model: InterviewSlot, as: 'slot', attributes: [], required: false },
+    ],
+    order: [['id', 'ASC']],
+    raw: true,
+  });
+
+  const formatted = updated.map(r => ({ ...r, offer_accepted: Boolean(r.offer_accepted) }));
+  return {
+    interview,
+    slot,
+    data: isMulti ? formatted : formatted[0],
   };
 };
 

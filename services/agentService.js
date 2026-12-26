@@ -149,7 +149,10 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
   const { userId, isAdmin } = await resolveUserContext(userOrId);
   const { page, limit, offset, search } = parsePagination(query, 15);
   const requestedAgentId = paramAgentId ?? query.agent_id ?? null;
-  const status = (query.status || 'ALL').trim();
+  const status = nz(query.status) || 'ALL';
+  const professionApplied = nz(query.profession_applied);
+  const targetCountry = nz(query.target_country);
+  const sourceType = nz(query.source_type);
 
   let scopeWhere;
   if (isAdmin) {
@@ -181,6 +184,7 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
     if (!ownAgent) {
       return {
         data: [],
+        kpis: { total: 0, interviewing: 0, selected: 0, deployed: 0 },
         pagination: buildPaginationMeta(page, limit, 0, 0),
       };
     }
@@ -194,49 +198,81 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
     scopeWhere = { [Op.or]: [{ agent_id: ownAgent.id }, { user_id: userId }] };
   }
 
-  const andClauses = [scopeWhere];
-  if (status && status !== 'ALL') {
-    andClauses.push({ current_status: status });
+  const baseClauses = [scopeWhere];
+  if (professionApplied && professionApplied.toUpperCase() !== 'ALL') {
+    baseClauses.push({ profession_applied: professionApplied });
+  }
+  if (targetCountry && targetCountry.toUpperCase() !== 'ALL') {
+    baseClauses.push({ target_country: targetCountry });
+  }
+  if (sourceType && sourceType.toUpperCase() !== 'ALL') {
+    baseClauses.push({ source_type: sourceType.toUpperCase() });
   }
   if (search) {
     const like = `%${search}%`;
-    andClauses.push({
+    baseClauses.push({
       [Op.or]: [
         { full_name: { [Op.like]: like } },
         { phone: { [Op.like]: like } },
         { candidate_code: { [Op.like]: like } },
         { profession_applied: { [Op.like]: like } },
         { target_country: { [Op.like]: like } },
+        { '$documents.passport_number$': { [Op.like]: like } },
       ],
     });
   }
 
-  const { count: total, rows } = await Candidate.findAndCountAll({
-    where: andClauses.length === 1 ? andClauses[0] : { [Op.and]: andClauses },
-    attributes: [
-      'id',
-      'full_name',
-      'candidate_code',
-      'phone',
-      'current_status',
-      'profession_applied',
-      'target_country',
-      'candidate_photo_url',
-      'created_at',
-    ],
-    order: [['id', 'DESC']],
-    limit,
-    offset,
-    raw: true,
+  const baseWhere = baseClauses.length === 1 ? baseClauses[0] : { [Op.and]: baseClauses };
+  const where = status.toUpperCase() !== 'ALL'
+    ? { [Op.and]: [...baseClauses, { current_status: status.toUpperCase() }] }
+    : baseWhere;
+
+  const [{ count: total, rows }, kpiRows] = await Promise.all([
+    Candidate.findAndCountAll({
+      where,
+      include: [
+        { model: Agent, as: 'agent', attributes: [], required: false },
+        { model: CandidateDocument, as: 'documents', attributes: [], required: false },
+      ],
+      attributes: {
+        include: [
+          [Sequelize.col('agent.name'), 'agent_name'],
+          [Sequelize.col('agent.channel_type'), 'agent_channel'],
+          [Sequelize.col('documents.passport_number'), 'passport_number'],
+        ],
+      },
+      subQuery: false,
+      distinct: true,
+      order: [['id', 'DESC']],
+      limit,
+      offset,
+    }),
+    Candidate.findAll({
+      where: baseWhere,
+      include: search ? [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }] : [],
+      attributes: [
+        'current_status',
+        [Sequelize.fn('COUNT', Sequelize.fn('DISTINCT', Sequelize.col('Candidate.id'))), 'count'],
+      ],
+      group: ['Candidate.current_status'],
+      subQuery: false,
+      raw: true,
+    }),
+  ]);
+
+  const kpis = { total: 0, interviewing: 0, selected: 0, deployed: 0 };
+  kpiRows.forEach(r => {
+    const count = Number(r.count) || 0;
+    kpis.total += count;
+    const key = String(r.current_status || '').toLowerCase();
+    if (key === 'interviewing' || key === 'selected' || key === 'deployed') {
+      kpis[key] = count;
+    }
   });
 
-  const data = rows.map(row => ({
-    ...row,
-    created_at: toIsoTimestamp(row.created_at),
-  }));
-
   return {
-    data,
+    data: rows.map(r => r.get({ plain: true })),
+    kpis,
     pagination: buildPaginationMeta(page, limit, total, rows.length),
   };
 };
@@ -253,17 +289,23 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
       'id',
       'user_id',
       'agent_id',
-      'full_name',
       'candidate_code',
+      'full_name',
       'phone',
-      'current_status',
-      'profession_applied',
+      'email',
+      'gender',
+      'date_of_birth',
       'target_country',
+      'profession_applied',
+      'current_status',
+      'source_type',
+      [Sequelize.col('agent.name'), 'agent_name'],
       'candidate_photo_url',
-      'cv_url',
       'consent_video_url',
+      'cv_url',
       'created_at',
     ],
+    include: [{ model: Agent, as: 'agent', attributes: [], required: false }],
     raw: true,
   });
   if (!candidate) {
@@ -290,7 +332,26 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
   const [doc, educationCount, experienceCount, attemptRows] = await Promise.all([
     CandidateDocument.findOne({
       where: { candidate_id: candidate.id },
-      attributes: ['passport_number', 'front_image_url', 'back_image_url', 'passport_pdf_url'],
+      attributes: [
+        'passport_number',
+        'passport_category',
+        'surname',
+        'given_names',
+        'nationality',
+        'sex',
+        'date_of_birth',
+        'place_of_birth',
+        'date_of_issue',
+        'passport_expiry',
+        'place_of_issue',
+        'file_number',
+        'father_name',
+        'mother_name',
+        'address',
+        'front_image_url',
+        'back_image_url',
+        'passport_pdf_url',
+      ],
       raw: true,
     }),
     CandidateEducation.count({ where: { candidate_id: candidate.id } }),
@@ -344,14 +405,22 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
 
   return {
     id: candidate.id,
-    full_name: candidate.full_name,
     candidate_code: candidate.candidate_code,
+    full_name: candidate.full_name,
     phone: candidate.phone,
-    current_status: candidate.current_status,
-    profession_applied: candidate.profession_applied,
+    email: candidate.email,
+    gender: candidate.gender,
+    date_of_birth: candidate.date_of_birth,
     target_country: candidate.target_country,
+    profession_applied: candidate.profession_applied,
+    current_status: candidate.current_status,
+    source_type: candidate.source_type,
+    agent_name: candidate.agent_name || null,
     candidate_photo_url: candidate.candidate_photo_url,
+    consent_video_url: candidate.consent_video_url,
+    cv_url: candidate.cv_url,
     created_at: toIsoTimestamp(candidate.created_at),
+    documents: doc || null,
     interviews,
     documents_status: {
       passport: Boolean(doc && (doc.passport_number || doc.front_image_url || doc.back_image_url || doc.passport_pdf_url)),

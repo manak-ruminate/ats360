@@ -29,7 +29,7 @@ router.post('/:id/upload-video/chunk', chunkUpload, uploadVideoChunk);
 router.post('/:id/upload-video/complete', completeVideoUpload);
 router.post('/add', candidateUpload, validate(validateCreateCandidate), createCandidate);
 router.put('/update', candidateUpload, updateCandidateDocuments);
-// router.put('/update/:id', candidateUpload, updateCandidateDocuments);
+router.put('/update/:id', candidateUpload, updateCandidateDocuments);
 router.delete('/delete/:id', deleteCandidate);
 
 module.exports = router;

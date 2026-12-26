@@ -396,11 +396,19 @@ exports.deleteCandidate = async (id, userId) => {
   return Number(id);
 };
 
-exports.createCandidate = async (userId, body, files = {}) => {
+exports.createCandidate = async (userOrId, body, files = {}) => {
+  const { userId, isAdmin, role, roleId } = await resolveUserContext(userOrId);
   const fullName = nz(body.full_name) || nz(`${body.given_names || ''} ${body.surname || ''}`);
   if (!fullName || !nz(body.phone)) {
     throw new AppError('Name and phone number are required', 400);
   }
+
+  const isAgentUser = !isAdmin && (String(role || '').toLowerCase() === 'agent' || Number(roleId) === 3);
+  const ownAgent = isAgentUser
+    ? await Agent.findOne({ where: { user_id: userId }, attributes: ['id'], raw: true })
+    : null;
+  const resolvedSourceType = isAgentUser ? 'AGENT' : (nz(body.source_type)?.toUpperCase() || 'DIRECT');
+  const resolvedAgentId = ownAgent ? ownAgent.id : (body.agent_id ? Number(body.agent_id) : null);
 
   const passportNo = nz(body.passport_number)?.toUpperCase() || null;
   if (passportNo) {
@@ -439,8 +447,8 @@ exports.createCandidate = async (userId, body, files = {}) => {
         date_of_birth: nz(body.date_of_birth),
         target_country: nz(body.target_country),
         profession_applied: nz(body.profession_applied),
-        source_type: nz(body.source_type) || 'DIRECT',
-        agent_id: body.agent_id ? Number(body.agent_id) : null,
+        source_type: resolvedSourceType,
+        agent_id: resolvedAgentId,
         candidate_photo_url: fieldFileUrl(files, 'candidate_photo'),
         consent_video_url: fieldFileUrl(files, 'consent_video', sanitizeVideoUrl(body.consent_video_url)),
         cv_url: fieldFileUrl(files, 'cv_document'),
