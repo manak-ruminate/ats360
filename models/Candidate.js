@@ -23,10 +23,13 @@ module.exports = (sequelize, DataTypes) => {
       candidate_photo_url: { type: DataTypes.STRING(255), allowNull: true },
       consent_video_url: { type: DataTypes.STRING(255), allowNull: true },
       cv_url: { type: DataTypes.STRING(255), allowNull: true },
+      emergency_contacts: { type: DataTypes.JSON, allowNull: true, defaultValue: null },
       current_status: {
         type: DataTypes.ENUM('NEW', 'INTERVIEWING', 'SELECTED', 'REJECTED', 'DEPLOYED'),
         defaultValue: 'NEW',
       },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'candidates',

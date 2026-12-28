@@ -8,6 +8,8 @@ module.exports = (sequelize, DataTypes) => {
       code: { type: DataTypes.STRING(50), allowNull: true },
       country: { type: DataTypes.STRING(100), allowNull: true },
       is_active: { type: DataTypes.TINYINT(1), defaultValue: 1 },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'companies',

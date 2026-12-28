@@ -286,16 +286,17 @@ exports.listInterviews = async (userId, query = {}) => {
   };
 };
 
-exports.getInterviewById = async (id, userId) => {
+exports.getInterviewById = async (id, _userId) => {
   const interview = await Interview.findOne({
-    where: { id, user_id: userId },
+    where: { id },
     attributes: {
       include: [
         [Sequelize.col('company.name'), 'company_name'],
         [Sequelize.col('company.code'), 'company_code'],
       ],
     },
-    include: [{ model: Company, as: 'company', attributes: [], required: true }],
+    include: [{ model: Company, as: 'company', attributes: [], required: true, paranoid: false }],
+    paranoid: false,
     raw: true,
   });
   if (!interview) {
@@ -317,8 +318,9 @@ exports.getInterviewById = async (id, userId) => {
     },
     include: [
       { model: Candidate, as: 'candidate', attributes: [], required: true },
-      { model: InterviewSlot, as: 'slot', attributes: [], required: false },
+      { model: InterviewSlot, as: 'slot', attributes: [], required: false, paranoid: false },
     ],
+    paranoid: !interview.deleted_at,
     order: [
       [Sequelize.col('slot.interview_date'), 'ASC'],
       ['id', 'ASC'],
@@ -326,8 +328,32 @@ exports.getInterviewById = async (id, userId) => {
     raw: true,
   });
 
-  const [withSlots] = await attachSlots([interview]);
-  return { ...withSlots, attempts };
+  const formattedAttempts = attempts.map(a => ({
+    ...a,
+    offer_accepted: Boolean(a.offer_accepted),
+  }));
+
+  const attemptsBySlot = {};
+  formattedAttempts.forEach(a => {
+    if (a.slot_id) {
+      (attemptsBySlot[a.slot_id] = attemptsBySlot[a.slot_id] || []).push(a);
+    }
+  });
+
+  const [withSlots] = await attachSlots([interview], {
+    includeDeletedForDeletedInterviews: Boolean(interview.deleted_at),
+  });
+  const slotsWithAttempts = (withSlots.slots || []).map(slot => ({
+    ...slot,
+    attempts: attemptsBySlot[slot.id] || [],
+  }));
+
+  return {
+    ...withSlots,
+    is_deleted: Boolean(interview.deleted_at),
+    slots: slotsWithAttempts,
+    attempts: formattedAttempts,
+  };
 };
 
 const normalizeSlots = slots => slots.map(s => ({

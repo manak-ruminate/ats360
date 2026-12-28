@@ -10,6 +10,8 @@ module.exports = (sequelize, DataTypes) => {
       login_by: { type: DataTypes.STRING(32), allowNull: false, defaultValue: 'direct' },
       created_at: { type: DataTypes.DATEONLY, allowNull: false },
       updated_at: { type: DataTypes.DATE, allowNull: false },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'log_info',

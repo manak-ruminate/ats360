@@ -47,7 +47,8 @@ exports.listCompanies = async (userOrId, query = {}) => {
           ],
         ],
       },
-      include: [{ model: User, as: 'user', attributes: [], required: false }],
+      include: [{ model: User, as: 'user', attributes: [], required: false, paranoid: false }],
+      paranoid: false,
       subQuery: false,
       distinct: true,
       order: [['id', 'DESC']],
@@ -73,6 +74,7 @@ exports.listCompanies = async (userOrId, query = {}) => {
           include: [{ model: CandidateInterviewAttempt, as: 'attempts', attributes: [], required: false }],
         },
       ],
+      paranoid: false,
       subQuery: false,
       raw: true,
     }),
@@ -83,6 +85,8 @@ exports.listCompanies = async (userOrId, query = {}) => {
       const { _user_role, ...rest } = r.get({ plain: true });
       return {
         ...rest,
+        deleted_at: rest.deleted_at ?? null,
+        is_deleted: Boolean(rest.deleted_at),
         email: _user_role === 'company' ? rest.email : null,
       };
     }),

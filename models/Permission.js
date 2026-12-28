@@ -23,6 +23,8 @@ module.exports = (sequelize, DataTypes) => {
   const columns = {
     id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
     user_id: { type: DataTypes.INTEGER, allowNull: false, unique: true },
+    created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+    update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
   };
 
   PERMISSION_FIELDS.forEach(field => {

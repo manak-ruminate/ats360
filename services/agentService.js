@@ -3,6 +3,7 @@ const { fileUrl } = require('../config/uploads');
 const { toIsoTimestamp, nz } = require('../utils/sanitize');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
+const { pickPermissionFlags } = require('./permissionService');
 const {
   Agent,
   Candidate,
@@ -13,6 +14,7 @@ const {
   Interview,
   InterviewSlot,
   Company,
+  Permission,
   User,
   Op,
   Sequelize,
@@ -30,43 +32,60 @@ const attachAssignedCandidates = async agents => {
   if (!agents.length) return agents;
 
   const agentIds = agents.map(a => a.id);
-  const candidates = await Candidate.findAll({
-    where: { agent_id: { [Op.in]: agentIds } },
-    attributes: [
-      'id',
-      'agent_id',
-      'candidate_code',
-      'full_name',
-      'phone',
-      'email',
-      'gender',
-      'target_country',
-      'profession_applied',
-      'current_status',
-      'candidate_photo_url',
-      'created_at',
-      [sequelize.col('documents.passport_number'), 'passport_number'],
-    ],
-    include: [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }],
-    order: [['id', 'DESC']],
-    raw: true,
-  });
+  const userIds = [
+    ...new Set(agents.map(a => Number(a.user_id)).filter(id => Number.isInteger(id) && id > 0)),
+  ];
+  const [candidates, permRows] = await Promise.all([
+    Candidate.findAll({
+      where: { agent_id: { [Op.in]: agentIds } },
+      attributes: [
+        'id',
+        'agent_id',
+        'candidate_code',
+        'full_name',
+        'phone',
+        'email',
+        'gender',
+        'target_country',
+        'profession_applied',
+        'current_status',
+        'candidate_photo_url',
+        'created_at',
+        [sequelize.col('documents.passport_number'), 'passport_number'],
+      ],
+      include: [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }],
+      order: [['id', 'DESC']],
+      raw: true,
+    }),
+    userIds.length
+      ? Permission.findAll({
+          where: { user_id: { [Op.in]: userIds } },
+          paranoid: false,
+          raw: true,
+        })
+      : [],
+  ]);
 
   const byAgent = {};
   candidates.forEach(c => {
     (byAgent[c.agent_id] = byAgent[c.agent_id] || []).push(c);
   });
+  const permByUser = new Map(permRows.map(p => [Number(p.user_id), p]));
 
   return agents.map(agent => {
     const { _user_role, ...rest } = agent;
     const assigned = byAgent[agent.id] || [];
+    const permissions = pickPermissionFlags(permByUser.get(Number(agent.user_id)));
     return {
       ...rest,
+      deleted_at: rest.deleted_at ?? null,
+      is_deleted: Boolean(rest.deleted_at),
       email: _user_role === 'agent' ? rest.email : null,
       candidate_count: Number(agent.candidate_count) || 0,
       selected_count: Number(agent.selected_count) || 0,
       candidate_names: assigned.map(c => c.full_name),
       candidates: assigned,
+      permissions,
     };
   });
 };
@@ -111,7 +130,8 @@ exports.listAgents = async (_userOrId, query = {}) => {
           ],
         ],
       },
-      include: [{ model: User, as: 'user', attributes: [], required: false }],
+      include: [{ model: User, as: 'user', attributes: [], required: false, paranoid: false }],
+      paranoid: false,
       subQuery: false,
       distinct: true,
       order: [['id', 'DESC']],
@@ -129,6 +149,7 @@ exports.listAgents = async (_userOrId, query = {}) => {
         ],
       ],
       include: [{ model: Candidate, as: 'candidates', attributes: [], required: false }],
+      paranoid: false,
       subQuery: false,
       raw: true,
     }),
@@ -303,6 +324,7 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
       'candidate_photo_url',
       'consent_video_url',
       'cv_url',
+      'emergency_contacts',
       'created_at',
     ],
     include: [{ model: Agent, as: 'agent', attributes: [], required: false }],
@@ -419,6 +441,7 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
     candidate_photo_url: candidate.candidate_photo_url,
     consent_video_url: candidate.consent_video_url,
     cv_url: candidate.cv_url,
+    emergency_contacts: candidate.emergency_contacts ?? null,
     created_at: toIsoTimestamp(candidate.created_at),
     documents: doc || null,
     interviews,

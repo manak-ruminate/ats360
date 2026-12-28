@@ -18,6 +18,8 @@ module.exports = (sequelize, DataTypes) => {
       issuing_authority: { type: DataTypes.STRING(150), allowNull: true },
       document_url: { type: DataTypes.STRING(255), allowNull: true },
       document_back_url: { type: DataTypes.STRING(255), allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'candidate_id_documents',

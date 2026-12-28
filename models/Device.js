@@ -19,6 +19,8 @@ module.exports = (sequelize, DataTypes) => {
       bundle_id: { type: DataTypes.STRING(150), allowNull: true },
       is_emulator: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 0 },
       fcm_token: { type: DataTypes.STRING(255), allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'devices',

@@ -74,6 +74,7 @@ const saveLoginDevice = async (userId, payload = {}) => {
       bundle_id: bundleId !== null ? bundleId : existing.bundle_id,
       is_emulator: hasIsEmulator ? cleanEmulator : existing.is_emulator,
       fcm_token: fcmToken !== null ? fcmToken : existing.fcm_token,
+      update_by: Number(userId) || existing.update_by,
     });
     return formatDeviceRow(existing.get({ plain: true }));
   }
@@ -95,6 +96,8 @@ const saveLoginDevice = async (userId, payload = {}) => {
     bundle_id: bundleId,
     is_emulator: cleanEmulator,
     fcm_token: fcmToken,
+    created_by: Number(userId) || null,
+    update_by: Number(userId) || null,
   });
   return formatDeviceRow(created.get({ plain: true }));
 };
@@ -109,6 +112,8 @@ const saveWebLoginInfo = async (user, body = {}) => {
     login_by: (nz(body.login_by) || 'direct').slice(0, 32),
     created_at: now.toISOString().slice(0, 10),
     updated_at: now,
+    created_by: Number(user.id) || null,
+    update_by: Number(user.id) || null,
   });
   return created.get({ plain: true });
 };

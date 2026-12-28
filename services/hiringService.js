@@ -105,7 +105,7 @@ exports.getCandidateHirings = async (candidateId, _userId, query = {}) => {
 exports.createCandidateHiring = async (candidateId, userId, body, files = {}) => {
   const {
     interview_attempt_id, hiring_date, currency, monthly_salary, food_allowance,
-    accommodation_allowance, transport_allowance, duty_hours, gamca_status, remarks, mark_deployed,
+    accommodation_allowance, transport_allowance, agency_charge, duty_hours, gamca_status, remarks, mark_deployed,
   } = body;
 
   const validAttempt = await CandidateInterviewAttempt.findOne({
@@ -134,6 +134,7 @@ exports.createCandidateHiring = async (candidateId, userId, body, files = {}) =>
     food_allowance: parseFloat(food_allowance) || 0,
     accommodation_allowance: parseFloat(accommodation_allowance) || 0,
     transport_allowance: parseFloat(transport_allowance) || 0,
+    agency_charge: parseFloat(agency_charge) || 0,
     duty_hours: duty_hours || '8 Hours',
     gamca_status: gamca_status || 'PENDING',
     gamca_url: fieldFileUrl(files, 'gamca_doc'),
@@ -193,7 +194,7 @@ exports.updateCandidateHiring = async (hiringId, userId, body, files = {}) => {
 
   const {
     hiring_date, currency, monthly_salary, food_allowance, accommodation_allowance,
-    transport_allowance, duty_hours, gamca_status, remarks, mark_deployed,
+    transport_allowance, agency_charge, duty_hours, gamca_status, remarks, mark_deployed,
   } = body;
 
   const ticketUrl = fieldFileUrl(files, 'ticket_doc', existing.ticket_url);
@@ -205,6 +206,7 @@ exports.updateCandidateHiring = async (hiringId, userId, body, files = {}) => {
     food_allowance: food_allowance !== undefined ? parseFloat(food_allowance) || 0 : existing.food_allowance,
     accommodation_allowance: accommodation_allowance !== undefined ? parseFloat(accommodation_allowance) || 0 : existing.accommodation_allowance,
     transport_allowance: transport_allowance !== undefined ? parseFloat(transport_allowance) || 0 : existing.transport_allowance,
+    agency_charge: agency_charge !== undefined ? parseFloat(agency_charge) || 0 : existing.agency_charge,
     duty_hours: duty_hours || existing.duty_hours,
     gamca_status: gamca_status || existing.gamca_status,
     gamca_url: fieldFileUrl(files, 'gamca_doc', existing.gamca_url),

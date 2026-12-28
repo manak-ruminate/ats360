@@ -12,6 +12,7 @@ const {
   Agent,
   Company,
   Interview,
+  InterviewSlot,
   Op,
   Sequelize,
   sequelize,
@@ -277,52 +278,104 @@ exports.getCompanyView = async (id, userOrId) => {
   };
 };
 
-exports.getInterviewView = async (id, userId) => {
+exports.getInterviewView = async (id, _userId) => {
   const interview = await Interview.findOne({
-    where: { id, user_id: userId },
+    where: { id },
     attributes: [
       'id',
       'company_id',
       'title',
       'country',
+      'deleted_at',
       [Sequelize.fn('DATE_FORMAT', Sequelize.col('Interview.interview_date'), '%Y-%m-%d'), 'interview_date'],
       [sequelize.literal('DATEDIFF(Interview.interview_date, CURDATE())'), 'days_left'],
       [Sequelize.col('company.name'), 'company_name'],
       [Sequelize.col('company.code'), 'company_code'],
     ],
-    include: [{ model: Company, as: 'company', attributes: [], required: true }],
+    include: [{ model: Company, as: 'company', attributes: [], required: true, paranoid: false }],
+    paranoid: false,
     raw: true,
   });
   if (!interview) throw new AppError('Interview drive not found', 404);
 
-  const attempts = await CandidateInterviewAttempt.findAll({
-    where: { interview_id: interview.id },
-    attributes: [
-      'id',
-      'candidate_id',
-      'attempt_number',
-      'status',
-      'remarks',
-      [Sequelize.col('candidate.full_name'), 'full_name'],
-      [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
-      [Sequelize.col('candidate.phone'), 'phone'],
-      [Sequelize.col('candidate.profession_applied'), 'profession_applied'],
-      [Sequelize.col('candidate.candidate_photo_url'), 'candidate_photo_url'],
-    ],
-    include: [{ model: Candidate, as: 'candidate', attributes: [], required: true }],
-    order: [['id', 'ASC']],
-    raw: true,
+  const isDeleted = Boolean(interview.deleted_at);
+  const [attempts, rawSlots] = await Promise.all([
+    CandidateInterviewAttempt.findAll({
+      where: { interview_id: interview.id },
+      attributes: [
+        'id',
+        'interview_id',
+        'candidate_id',
+        'slot_id',
+        'attempt_number',
+        'status',
+        'offer_accepted',
+        'remarks',
+        [Sequelize.col('candidate.full_name'), 'full_name'],
+        [Sequelize.col('candidate.candidate_code'), 'candidate_code'],
+        [Sequelize.col('candidate.phone'), 'phone'],
+        [Sequelize.col('candidate.profession_applied'), 'profession_applied'],
+        [Sequelize.col('candidate.candidate_photo_url'), 'candidate_photo_url'],
+        [Sequelize.col('slot.location'), 'slot_location'],
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('slot.interview_date'), '%Y-%m-%d'), 'slot_date'],
+      ],
+      include: [
+        { model: Candidate, as: 'candidate', attributes: [], required: true },
+        { model: InterviewSlot, as: 'slot', attributes: [], required: false, paranoid: false },
+      ],
+      paranoid: !isDeleted,
+      order: [
+        [Sequelize.col('slot.interview_date'), 'ASC'],
+        ['id', 'ASC'],
+      ],
+      raw: true,
+    }),
+    InterviewSlot.findAll({
+      where: { interview_id: interview.id },
+      attributes: [
+        'id',
+        'interview_id',
+        'location',
+        [Sequelize.fn('DATE_FORMAT', Sequelize.col('InterviewSlot.interview_date'), '%Y-%m-%d'), 'interview_date'],
+      ],
+      paranoid: !isDeleted,
+      order: [['interview_date', 'ASC'], ['id', 'ASC']],
+      raw: true,
+    }),
+  ]);
+
+  const formattedAttempts = attempts.map(a => ({
+    ...a,
+    offer_accepted: Boolean(a.offer_accepted),
+  }));
+
+  const stats = { total: formattedAttempts.length, pending: 0, selected: 0, rejected: 0, absent: 0 };
+  const attemptsBySlot = {};
+  formattedAttempts.forEach(a => {
+    const key = String(a.status).toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(stats, key)) {
+      stats[key] += 1;
+    }
+    if (a.slot_id) {
+      (attemptsBySlot[a.slot_id] = attemptsBySlot[a.slot_id] || []).push(a);
+    }
   });
 
-  const stats = { total: attempts.length, pending: 0, selected: 0, rejected: 0, absent: 0 };
-  attempts.forEach(a => {
-    stats[String(a.status).toLowerCase()] += 1;
+  const slots = rawSlots.map(slot => {
+    const slotAttempts = attemptsBySlot[slot.id] || [];
+    return {
+      ...slot,
+      candidate_count: slotAttempts.length,
+      attempts: slotAttempts,
+    };
   });
 
   return {
     ...interview,
+    is_deleted: isDeleted,
     days_left: toNumber(interview.days_left),
     stats,
-    attempts,
+    slots,
+    attempts: formattedAttempts,
   };
 };

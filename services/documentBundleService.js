@@ -146,7 +146,6 @@ const collect = async (candidateId, userOrId) => {
     base.profession_applied,
     base.target_country,
     passport?.passport_number ? `Passport: ${passport.passport_number}` : null,
-    base.phone,
   ].filter(Boolean);
 
   return {
@@ -156,7 +155,6 @@ const collect = async (candidateId, userOrId) => {
         ? `${base.full_name}${base.candidate_code ? ` (${base.candidate_code})` : ''}`
         : `Candidate #${candidateId}`,
       subtitle: subtitleParts.join(' | '),
-      brand: 'Candidate 360',
     },
   };
 };

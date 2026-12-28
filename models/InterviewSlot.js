@@ -7,6 +7,8 @@ module.exports = (sequelize, DataTypes) => {
       user_id: { type: DataTypes.INTEGER, allowNull: false },
       location: { type: DataTypes.STRING(120), allowNull: false, defaultValue: 'Not specified' },
       interview_date: { type: DataTypes.DATEONLY, allowNull: false },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'interview_slots',

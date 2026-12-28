@@ -9,6 +9,8 @@ module.exports = (sequelize, DataTypes) => {
       },
       name: { type: DataTypes.STRING(120), allowNull: false },
       is_active: { type: DataTypes.TINYINT(1), defaultValue: 1 },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'master_options',

@@ -11,6 +11,7 @@ module.exports = (sequelize, DataTypes) => {
       food_allowance: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0.0 },
       accommodation_allowance: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0.0 },
       transport_allowance: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0.0 },
+      agency_charge: { type: DataTypes.DECIMAL(10, 2), defaultValue: 0.0 },
       duty_hours: { type: DataTypes.STRING(50), defaultValue: '8 Hours' },
       gamca_status: {
         type: DataTypes.ENUM('PENDING', 'FIT', 'UNFIT'),
@@ -24,6 +25,8 @@ module.exports = (sequelize, DataTypes) => {
       visa_url: { type: DataTypes.STRING(255), allowNull: true },
       ticket_url: { type: DataTypes.STRING(255), allowNull: true },
       remarks: { type: DataTypes.TEXT, allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'candidate_hirings',

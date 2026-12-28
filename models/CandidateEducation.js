@@ -14,6 +14,8 @@ module.exports = (sequelize, DataTypes) => {
       year_of_passing: { type: DataTypes.INTEGER, allowNull: true },
       grade: { type: DataTypes.STRING(30), allowNull: true },
       document_url: { type: DataTypes.STRING(255), allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'candidate_education',

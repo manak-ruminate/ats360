@@ -11,6 +11,8 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: 'AGENT',
       },
       photo_url: { type: DataTypes.STRING(255), allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'agents',

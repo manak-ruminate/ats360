@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const AppError = require('../errors/AppError');
 const { env } = require('../config/env');
+const { runWithUser } = require('../utils/requestContext');
 const { User } = require('../models');
 
 /**
@@ -15,7 +16,7 @@ const protect = (req, res, next) => {
   const token = authHeader.split(' ')[1];
   try {
     req.user = jwt.verify(token, env.jwt.secret);
-    return next();
+    return runWithUser(req.user?.id, next);
   } catch (error) {
     return next(new AppError('Unauthorized: Invalid or expired token', 401));
   }

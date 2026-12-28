@@ -56,6 +56,30 @@ const sanitizeVideoUrl = raw => {
   return resolved && fs.existsSync(resolved) ? val : null;
 };
 
+const parseEmergencyContacts = raw => {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new AppError('Invalid JSON format for emergency_contacts', 400);
+    }
+  }
+
+  if (Array.isArray(parsed)) {
+    return parsed.filter(item => item !== null && item !== undefined);
+  }
+  if (parsed && typeof parsed === 'object') {
+    return parsed;
+  }
+  throw new AppError('emergency_contacts must be a JSON array or object', 400);
+};
+
 const makePassportPdf = async (candidateId, frontPath, backPath) => {
   try {
     if (!frontPath && !backPath) return null;
@@ -103,6 +127,7 @@ const loadCleanProfile = async id => {
       'candidate_photo_url',
       'consent_video_url',
       'cv_url',
+      'emergency_contacts',
     ],
     include: [
       { model: Agent, as: 'agent', attributes: [], required: false },
@@ -434,6 +459,7 @@ exports.createCandidate = async (userOrId, body, files = {}) => {
 
   const bulkSections = profileService.parseBulkSections(body);
   profileService.prepareAllBulkPayloads(0, bulkSections, files);
+  const emergencyContacts = parseEmergencyContacts(body.emergency_contacts);
 
   let bulkCreated = null;
   const candidateId = await sequelize.transaction(async transaction => {
@@ -452,6 +478,7 @@ exports.createCandidate = async (userOrId, body, files = {}) => {
         candidate_photo_url: fieldFileUrl(files, 'candidate_photo'),
         consent_video_url: fieldFileUrl(files, 'consent_video', sanitizeVideoUrl(body.consent_video_url)),
         cv_url: fieldFileUrl(files, 'cv_document'),
+        emergency_contacts: emergencyContacts ?? null,
       },
       { transaction },
     );
@@ -538,6 +565,8 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     throw new AppError('Candidate is marked as deployed. Profile and documents are locked.', 403);
   }
 
+  const emergencyContacts = parseEmergencyContacts(body.emergency_contacts);
+
   await cur.update({
     full_name: nz(body.full_name) || cur.full_name,
     phone: nz(body.phone) || cur.phone,
@@ -553,6 +582,7 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
       sanitizeVideoUrl(body.consent_video_url) || cur.consent_video_url,
     ),
     cv_url: fieldFileUrl(files, 'cv_document', cur.cv_url),
+    ...(emergencyContacts !== undefined ? { emergency_contacts: emergencyContacts } : {}),
   });
 
   const [doc] = await CandidateDocument.findOrCreate({

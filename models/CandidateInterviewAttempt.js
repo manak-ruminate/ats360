@@ -13,6 +13,8 @@ module.exports = (sequelize, DataTypes) => {
       },
       offer_accepted: { type: DataTypes.TINYINT(1), defaultValue: 0 },
       remarks: { type: DataTypes.TEXT, allowNull: true },
+      created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
+      update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },
     {
       tableName: 'candidate_interview_attempts',
