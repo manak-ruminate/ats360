@@ -3,7 +3,7 @@ const path = require('path');
 const AppError = require('../errors/AppError');
 const { dirFor, urlToPath } = require('../config/uploads');
 const { buildDocumentsPdf, buildDocumentsPdfBuffer } = require('../utils/scanPdf');
-const { buildZipBuffer } = require('../utils/zip');
+const { buildZipArchiveBuffer } = require('../utils/zip');
 const { paginateArray } = require('../utils/pagination');
 const { resolveUserContext } = require('./accountUserService');
 const {
@@ -277,7 +277,7 @@ exports.generateBundleZipBuffer = async (candidateIds, userOrId, keys) => {
   }
 
   return {
-    buffer: buildZipBuffer(zipEntries),
+    buffer: await buildZipArchiveBuffer(zipEntries),
     filename: `candidates_bundle_${Date.now()}.zip`,
     files: included,
     skipped_candidates: skippedCandidates,

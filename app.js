@@ -24,9 +24,20 @@ app.use((req, _res, next) => {
   next();
 });
 
+const staticOptions = {
+  setHeaders(res, filePath) {
+    if (filePath.toLowerCase().endsWith('.zip')) {
+      const fileName = path.basename(filePath);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+      res.setHeader('Cache-Control', 'no-store');
+    }
+  },
+};
+
 // Serves public assets and uploaded files stored in public/uploads
-app.use(express.static(path.join(__dirname, 'public')));
-app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
+app.use(express.static(path.join(__dirname, 'public'), staticOptions));
+app.use('/uploads', express.static(path.join(__dirname, 'public/uploads'), staticOptions));
 
 app.get('/upload-video', (req, res) => {
   res.sendFile(path.join(__dirname, 'public/upload-video.html'));

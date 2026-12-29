@@ -19,30 +19,31 @@ exports.downloadBundle = asyncHandler(async (req, res) => {
 exports.downloadBundleZip = asyncHandler(async (req, res) => {
   const candidateIds = req.body?.candidate_ids || (req.params?.id ? [req.params.id] : []);
   const keys = req.body?.keys;
-  const shouldStream = ['1', 'true'].includes(
-    String(req.query?.download || req.query?.stream || '').toLowerCase(),
-  );
+  const wantsJson =
+    ['0', 'false'].includes(String(req.query?.download ?? '').toLowerCase()) ||
+    ['1', 'true'].includes(String(req.query?.json ?? '').toLowerCase()) ||
+    String(req.query?.format ?? '').toLowerCase() === 'json';
 
-  if (shouldStream) {
-    const { buffer, filename, files, skipped_candidates } = await documentBundleService.generateBundleZipBuffer(
-      candidateIds,
-      req.user,
-      keys,
-    );
-    res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    res.setHeader('Content-Length', buffer.length);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, X-ZIP-Files, X-ZIP-Skipped');
-    res.setHeader('X-ZIP-Files', String(files.length));
-    if (skipped_candidates.length) {
-      res.setHeader('X-ZIP-Skipped', skipped_candidates.map(s => s.candidate_id).join(','));
-    }
-    return res.end(buffer);
+  if (wantsJson) {
+    const result = await documentBundleService.downloadBundleZip(candidateIds, req.user, keys);
+    return sendSuccess(res, result);
   }
 
-  const result = await documentBundleService.downloadBundleZip(candidateIds, req.user, keys);
-  return sendSuccess(res, result);
+  const { buffer, filename, files, skipped_candidates } = await documentBundleService.generateBundleZipBuffer(
+    candidateIds,
+    req.user,
+    keys,
+  );
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.setHeader('Content-Length', buffer.length);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, X-ZIP-Files, X-ZIP-Skipped');
+  res.setHeader('X-ZIP-Files', String(files.length));
+  if (skipped_candidates.length) {
+    res.setHeader('X-ZIP-Skipped', skipped_candidates.map(s => s.candidate_id).join(','));
+  }
+  return res.end(buffer);
 });
 
 exports.generateBundlePdf = asyncHandler(async (req, res) => {
