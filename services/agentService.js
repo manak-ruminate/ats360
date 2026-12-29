@@ -1,9 +1,11 @@
 const AppError = require('../errors/AppError');
 const { fileUrl } = require('../config/uploads');
 const { toIsoTimestamp, nz } = require('../utils/sanitize');
+const { exactMatchCandidates, exactMatchSqlList } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
 const { pickPermissionFlags } = require('./permissionService');
+const { emitUserProfileRefresh } = require('../config/socket');
 const {
   Agent,
   Candidate,
@@ -100,13 +102,13 @@ exports.listAgents = async (_userOrId, query = {}) => {
   }
   if (search) {
     const like = `%${search}%`;
-    const esc = sequelize.escape(like);
+    const inVals = exactMatchSqlList(search, v => sequelize.escape(v), { uppercase: true });
     where[Op.or] = [
-      { name: { [Op.like]: like } },
-      { phone: { [Op.like]: like } },
+      { name: { [Op.in]: exactMatchCandidates(search) } },
+      { phone: { [Op.in]: exactMatchCandidates(search) } },
       { channel_type: { [Op.like]: like } },
       sequelize.literal(
-        `EXISTS (SELECT 1 FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND (c.full_name LIKE ${esc} OR c.candidate_code LIKE ${esc}))`,
+        `EXISTS (SELECT 1 FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND (c.full_name IN (${inVals}) OR c.candidate_code IN (${inVals})))`,
       ),
     ];
   }
@@ -233,12 +235,12 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
     const like = `%${search}%`;
     baseClauses.push({
       [Op.or]: [
-        { full_name: { [Op.like]: like } },
-        { phone: { [Op.like]: like } },
-        { candidate_code: { [Op.like]: like } },
+        { full_name: { [Op.in]: exactMatchCandidates(search) } },
+        { phone: { [Op.in]: exactMatchCandidates(search) } },
+        { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
         { profession_applied: { [Op.like]: like } },
         { target_country: { [Op.like]: like } },
-        { '$documents.passport_number$': { [Op.like]: like } },
+        { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
       ],
     });
   }
@@ -315,6 +317,9 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
       'phone',
       'email',
       'gender',
+      'marital_status',
+      'religion',
+      'language',
       'date_of_birth',
       'target_country',
       'profession_applied',
@@ -432,6 +437,9 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
     phone: candidate.phone,
     email: candidate.email,
     gender: candidate.gender,
+    marital_status: candidate.marital_status ?? null,
+    religion: candidate.religion ?? null,
+    language: candidate.language ?? null,
     date_of_birth: candidate.date_of_birth,
     target_country: candidate.target_country,
     profession_applied: candidate.profession_applied,
@@ -496,7 +504,7 @@ exports.updateAgent = async (id, userOrId, body, file) => {
     throw new AppError('Agent name and phone are required', 400);
   }
 
-  return sequelize.transaction(async transaction => {
+  const updated = await sequelize.transaction(async transaction => {
     const accountUser = await updateLinkedUser(transaction, existing.user_id, {
       name: body.name,
       email: body.email,
@@ -522,6 +530,9 @@ exports.updateAgent = async (id, userOrId, body, file) => {
       email: accountUser?.email || null,
     };
   });
+
+  emitUserProfileRefresh([updated.user_id]).catch(() => {});
+  return updated;
 };
 
 exports.deleteAgent = async (id, userOrId) => {

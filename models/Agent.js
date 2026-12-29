@@ -4,13 +4,13 @@ module.exports = (sequelize, DataTypes) => {
     {
       id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
       user_id: { type: DataTypes.INTEGER, allowNull: false },
-      name: { type: DataTypes.STRING(150), allowNull: false },
-      phone: { type: DataTypes.STRING(30), allowNull: false },
+      name: { type: DataTypes.STRING(500), allowNull: false },
+      phone: { type: DataTypes.STRING(500), allowNull: false },
       channel_type: {
         type: DataTypes.ENUM('AGENT', 'SOCIAL_MEDIA', 'DIRECT'),
         defaultValue: 'AGENT',
       },
-      photo_url: { type: DataTypes.STRING(255), allowNull: true },
+      photo_url: { type: DataTypes.TEXT, allowNull: true },
       created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
       update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },

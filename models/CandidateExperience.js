@@ -9,7 +9,7 @@ module.exports = (sequelize, DataTypes) => {
       country: { type: DataTypes.STRING(100), allowNull: true },
       experience_years: { type: DataTypes.TINYINT, defaultValue: 0 },
       experience_months: { type: DataTypes.TINYINT, defaultValue: 0 },
-      document_url: { type: DataTypes.STRING(255), allowNull: true },
+      document_url: { type: DataTypes.TEXT, allowNull: true },
       created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
       update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },

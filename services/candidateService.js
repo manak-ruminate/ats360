@@ -4,6 +4,7 @@ const AppError = require('../errors/AppError');
 const { dirFor, fieldFileUrl, urlToPath } = require('../config/uploads');
 const { buildScannedPassportPdf } = require('../utils/scanPdf');
 const { nz } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const {
   Candidate,
@@ -34,7 +35,7 @@ const resolveCandidateNotifyIds = async (candidate, actorUserId) => {
   const cleanEmail = nz(candidate?.email)?.toLowerCase();
   if (cleanEmail) {
     const candUser = await User.findOne({
-      where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+      where: { email: { [Op.in]: exactMatchCandidates(cleanEmail, { caseInsensitive: true }) } },
       attributes: ['id'],
       raw: true,
     });
@@ -55,6 +56,12 @@ const sanitizeVideoUrl = raw => {
   const resolved = urlToPath(val);
   return resolved && fs.existsSync(resolved) ? val : null;
 };
+
+const normalizeLanguage = raw => (
+  Array.isArray(raw)
+    ? nz(raw.map(v => nz(v)).filter(Boolean).join(', '))
+    : nz(raw)
+);
 
 const parseEmergencyContacts = raw => {
   if (raw === undefined) return undefined;
@@ -118,6 +125,9 @@ const loadCleanProfile = async id => {
       'phone',
       'email',
       'gender',
+      'marital_status',
+      'religion',
+      'language',
       'date_of_birth',
       'target_country',
       'profession_applied',
@@ -194,11 +204,11 @@ exports.listCandidates = async (userId, query = {}) => {
   if (search) {
     const like = `%${search}%`;
     baseWhere[Op.or] = [
-      { full_name: { [Op.like]: like } },
-      { phone: { [Op.like]: like } },
-      { candidate_code: { [Op.like]: like } },
+      { full_name: { [Op.in]: exactMatchCandidates(search) } },
+      { phone: { [Op.in]: exactMatchCandidates(search) } },
+      { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
       { profession_applied: { [Op.like]: like } },
-      { '$documents.passport_number$': { [Op.like]: like } },
+      { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
     ];
   }
 
@@ -289,11 +299,10 @@ exports.listCandidatesView = async (userId, query = {}) => {
   }
 
   if (search) {
-    const like = `%${search}%`;
     where[Op.or] = [
-      { full_name: { [Op.like]: like } },
-      { candidate_code: { [Op.like]: like } },
-      { '$documents.passport_number$': { [Op.like]: like } },
+      { full_name: { [Op.in]: exactMatchCandidates(search) } },
+      { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
+      { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
     ];
   }
 
@@ -362,7 +371,7 @@ exports.getCandidateById = async (id, userOrId) => {
   let owned = null;
   if (cleanEmail) {
     owned = await Candidate.findOne({
-      where: Sequelize.where(Sequelize.fn('LOWER', Sequelize.col('email')), cleanEmail),
+      where: { email: { [Op.in]: exactMatchCandidates(cleanEmail, { caseInsensitive: true }) } },
       attributes: ['id'],
       order: [['id', 'DESC']],
       raw: true,
@@ -438,7 +447,7 @@ exports.createCandidate = async (userOrId, body, files = {}) => {
   const passportNo = nz(body.passport_number)?.toUpperCase() || null;
   if (passportNo) {
     const dup = await CandidateDocument.findOne({
-      where: { passport_number: passportNo },
+      where: { passport_number: { [Op.in]: exactMatchCandidates(passportNo, { uppercase: true }) } },
       include: [
         {
           model: Candidate,
@@ -470,6 +479,9 @@ exports.createCandidate = async (userOrId, body, files = {}) => {
         phone: body.phone.trim(),
         email: nz(body.email),
         gender: nz(body.gender) || 'Male',
+        marital_status: nz(body.marital_status),
+        religion: nz(body.religion),
+        language: normalizeLanguage(body.language),
         date_of_birth: nz(body.date_of_birth),
         target_country: nz(body.target_country),
         profession_applied: nz(body.profession_applied),
@@ -572,6 +584,9 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     phone: nz(body.phone) || cur.phone,
     email: body.email !== undefined ? nz(body.email) : cur.email,
     gender: nz(body.gender) || cur.gender,
+    marital_status: body.marital_status !== undefined ? nz(body.marital_status) : cur.marital_status,
+    religion: body.religion !== undefined ? nz(body.religion) : cur.religion,
+    language: body.language !== undefined ? normalizeLanguage(body.language) : cur.language,
     date_of_birth: body.date_of_birth !== undefined ? nz(body.date_of_birth) : cur.date_of_birth,
     target_country: body.target_country !== undefined ? nz(body.target_country) : cur.target_country,
     profession_applied: body.profession_applied !== undefined ? nz(body.profession_applied) : cur.profession_applied,

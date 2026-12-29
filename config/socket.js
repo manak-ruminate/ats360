@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { env } = require('./env');
 
 let io = null;
+let profileFetcher = null;
 
 const extractToken = socket => {
   const raw =
@@ -17,6 +18,7 @@ const extractToken = socket => {
 const roomSize = room => io?.sockets?.adapter?.rooms?.get(room)?.size || 0;
 
 const initSocket = (httpServer, { getNotifications, getUserProfile, sendNotification } = {}) => {
+  profileFetcher = typeof getUserProfile === 'function' ? getUserProfile : null;
   io = new Server(httpServer, {
     cors: {
       origin: env.corsOrigin || '*',
@@ -187,9 +189,46 @@ const emitCandidateProfile = (userIds = [], data) => {
   if (!io || !data) return { delivered_sockets: 0 };
   const uniqueIds = [...new Set(userIds.map(Number).filter(id => Number.isInteger(id) && id > 0))];
   let delivered = 0;
+  const envelope = { success: true, data };
   uniqueIds.forEach(uid => {
-    delivered += emitToUser(uid, 'candidate:profile', { success: true, data });
+    delivered += emitToUser(uid, 'candidate:profile', envelope);
+    emitToUser(uid, 'candidate:profile:refresh', envelope);
   });
+  return { delivered_sockets: delivered };
+};
+
+const connectedRoomUserIds = () => {
+  if (!io) return [];
+  const ids = [];
+  for (const roomName of io.sockets.adapter.rooms.keys()) {
+    if (typeof roomName === 'string' && roomName.startsWith('user:')) {
+      const uid = Number(roomName.slice(5));
+      if (Number.isInteger(uid) && uid > 0) ids.push(uid);
+    }
+  }
+  return ids;
+};
+
+const emitUserProfileRefresh = async (targetUsers = [], { excludeUserIds = [] } = {}) => {
+  if (!io || !profileFetcher) return { delivered_sockets: 0 };
+  const excluded = new Set(excludeUserIds.map(Number).filter(n => Number.isInteger(n) && n > 0));
+  const rawIds = targetUsers === 'ALL' ? connectedRoomUserIds() : targetUsers;
+  const uniqueIds = [...new Set((rawIds || []).map(Number).filter(id => Number.isInteger(id) && id > 0 && !excluded.has(id)))];
+
+  let delivered = 0;
+  for (const uid of uniqueIds) {
+    if (!roomSize(`user:${uid}`)) continue;
+    try {
+      const data = await profileFetcher(uid);
+      if (data) {
+        const envelope = { success: true, data };
+        delivered += emitToUser(uid, 'candidate:profile', envelope);
+        emitToUser(uid, 'candidate:profile:refresh', envelope);
+      }
+    } catch (err) {
+      console.error(`Socket profile refresh error for user ${uid}:`, err.message);
+    }
+  }
   return { delivered_sockets: delivered };
 };
 
@@ -202,4 +241,5 @@ module.exports = {
   syncUserNotifications,
   notifyUsers,
   emitCandidateProfile,
+  emitUserProfileRefresh,
 };

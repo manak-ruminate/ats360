@@ -1,6 +1,7 @@
 const AppError = require('../errors/AppError');
 const { fieldFileUrl } = require('../config/uploads');
 const { toBool } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const notificationService = require('./notificationService');
 const {
@@ -69,11 +70,10 @@ exports.getCandidateHirings = async (candidateId, _userId, query = {}) => {
       { currency: { [Op.like]: like } },
       { gamca_status: { [Op.like]: like } },
       { duty_hours: { [Op.like]: like } },
-      { remarks: { [Op.like]: like } },
       { '$attempt.interview.title$': { [Op.like]: like } },
       { '$attempt.interview.country$': { [Op.like]: like } },
-      { '$attempt.interview.company.name$': { [Op.like]: like } },
-      { '$attempt.interview.company.code$': { [Op.like]: like } },
+      { '$attempt.interview.company.name$': { [Op.in]: exactMatchCandidates(search) } },
+      { '$attempt.interview.company.code$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
     ];
   }
 

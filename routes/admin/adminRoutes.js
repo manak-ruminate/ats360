@@ -7,6 +7,8 @@ const {
   createUser,
   updateUser,
   deleteUser,
+  deactivateAllUsers,
+  activateAllUsers,
 } = require('../../controllers/admin/userController');
 
 const router = express.Router();
@@ -19,6 +21,10 @@ router.post('/add', validate(validateCreateUser), createUser);
 router.post('/', validate(validateCreateUser), createUser);
 router.post('/update', validate(validateUpdateUser), updateUser);
 router.put('/update', validate(validateUpdateUser), updateUser);
+router.post('/deactivate-all', deactivateAllUsers);
+router.put('/deactivate-all', deactivateAllUsers);
+router.post('/activate-all', activateAllUsers);
+router.put('/activate-all', activateAllUsers);
 router.get('/delete/:id', deleteUser);
 router.get('/delete', deleteUser);
 router.delete('/delete', deleteUser);

@@ -158,7 +158,7 @@ const buildDocumentsPdfBuffer = async ({ pages, header = {} }) => {
   const generatedImagePageIndexes = [];
 
   for (const pg of pages) {
-    const files = pg.files.filter(f => f.path && fs.existsSync(f.path));
+    const files = pg.files.filter(f => Buffer.isBuffer(f.buffer) || (f.path && fs.existsSync(f.path)));
     if (!files.length) { skipped.push(pg.title); continue; }
 
     try {
@@ -193,7 +193,8 @@ const buildDocumentsPdfBuffer = async ({ pages, header = {} }) => {
       }
 
       for (const f of files.filter(f => f.type === 'pdf')) {
-        const src = await LibDoc.load(fs.readFileSync(f.path), { ignoreEncryption: true });
+        const pdfBytes = Buffer.isBuffer(f.buffer) ? f.buffer : fs.readFileSync(f.path);
+        const src = await LibDoc.load(pdfBytes, { ignoreEncryption: true });
         const copied = await out.copyPages(src, src.getPageIndices());
         copied.forEach(p => out.addPage(p));
       }

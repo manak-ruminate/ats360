@@ -1,6 +1,7 @@
 const AppError = require('../errors/AppError');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { toBool, nz } = require('../utils/sanitize');
+const { exactMatchCandidates, exactMatchSqlList } = require('../utils/encryption');
 const notificationService = require('./notificationService');
 const {
   Interview,
@@ -205,15 +206,16 @@ exports.listInterviews = async (userId, query = {}) => {
   }
   if (search) {
     const like = `%${search}%`;
+    const candNamesIn = exactMatchSqlList(search, v => sequelize.escape(v));
     where[Op.or] = [
       { title: { [Op.like]: like } },
       { country: { [Op.like]: like } },
-      { '$company.name$': { [Op.like]: like } },
+      { '$company.name$': { [Op.in]: exactMatchCandidates(search) } },
       sequelize.literal(
         `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.deleted_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
       ),
       sequelize.literal(
-        `EXISTS (SELECT 1 FROM candidate_interview_attempts a INNER JOIN candidates c ON c.id = a.candidate_id AND c.deleted_at IS NULL WHERE a.interview_id = Interview.id AND a.deleted_at IS NULL AND c.full_name LIKE ${sequelize.escape(like)})`,
+        `EXISTS (SELECT 1 FROM candidate_interview_attempts a INNER JOIN candidates c ON c.id = a.candidate_id AND c.deleted_at IS NULL WHERE a.interview_id = Interview.id AND a.deleted_at IS NULL AND c.full_name IN (${candNamesIn}))`,
       ),
     ];
   }
@@ -991,11 +993,10 @@ exports.getCandidateInterviewHistory = async (candidateId, userId, query = {}) =
     const like = `%${search}%`;
     where[Op.or] = [
       { status: { [Op.like]: like } },
-      { remarks: { [Op.like]: like } },
       { '$interview.title$': { [Op.like]: like } },
       { '$interview.country$': { [Op.like]: like } },
-      { '$interview.company.name$': { [Op.like]: like } },
-      { '$interview.company.code$': { [Op.like]: like } },
+      { '$interview.company.name$': { [Op.in]: exactMatchCandidates(search) } },
+      { '$interview.company.code$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
       { '$slot.location$': { [Op.like]: like } },
     ];
   }
@@ -1073,7 +1074,7 @@ exports.listInterviewOptions = async (query = {}) => {
     where[Op.or] = [
       { title: { [Op.like]: like } },
       { country: { [Op.like]: like } },
-      { '$company.name$': { [Op.like]: like } },
+      { '$company.name$': { [Op.in]: exactMatchCandidates(search) } },
       sequelize.literal(
         `EXISTS (SELECT 1 FROM interview_slots s WHERE s.interview_id = Interview.id AND s.deleted_at IS NULL AND s.location LIKE ${sequelize.escape(like)})`,
       ),
@@ -1192,11 +1193,11 @@ exports.getInterviewSlotCandidates = async (params = {}) => {
   if (search) {
     const like = `%${search}%`;
     baseWhere[Op.or] = [
-      { '$candidate.full_name$': { [Op.like]: like } },
-      { '$candidate.phone$': { [Op.like]: like } },
-      { '$candidate.candidate_code$': { [Op.like]: like } },
+      { '$candidate.full_name$': { [Op.in]: exactMatchCandidates(search) } },
+      { '$candidate.phone$': { [Op.in]: exactMatchCandidates(search) } },
+      { '$candidate.candidate_code$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
       { '$candidate.profession_applied$': { [Op.like]: like } },
-      { '$candidate->documents.passport_number$': { [Op.like]: like } },
+      { '$candidate->documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
     ];
   }
 

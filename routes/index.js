@@ -22,6 +22,7 @@ const { validateUpdateDevice, validateUpdateLog } = require('../validators/devic
 const { getCandidatesView } = require('../controllers/candidateController');
 const { getAppPermissions } = require('../controllers/permissionController');
 const { getAppProfile } = require('../controllers/authController');
+const { deactivateAllUsers, activateAllUsers } = require('../controllers/userController');
 const {
   getDevices,
   getUserDevices,
@@ -65,6 +66,10 @@ router.use('/search', searchRoutes);
 router.use('/view', viewRoutes);
 router.use('/admin/permissions', permissionRoutes);
 router.use('/admin/users', adminRoutes);
+router.post('/admin/deactivate-all', protect, requireAdmin, deactivateAllUsers);
+router.put('/admin/deactivate-all', protect, requireAdmin, deactivateAllUsers);
+router.post('/admin/activate-all', protect, requireAdmin, activateAllUsers);
+router.put('/admin/activate-all', protect, requireAdmin, activateAllUsers);
 router.get('/devices', protect, getDevices);
 router.get('/devices/list', protect, getDevices);
 router.get('/user/devices', protect, getUserDevices);

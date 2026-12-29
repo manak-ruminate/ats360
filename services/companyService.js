@@ -1,5 +1,6 @@
 const AppError = require('../errors/AppError');
 const { nz } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
 const { Company, Interview, InterviewSlot, CandidateInterviewAttempt, User, Op, Sequelize, sequelize } = require('../models');
@@ -22,8 +23,8 @@ exports.listCompanies = async (userOrId, query = {}) => {
   if (search) {
     const like = `%${search}%`;
     where[Op.or] = [
-      { name: { [Op.like]: like } },
-      { code: { [Op.like]: like } },
+      { name: { [Op.in]: exactMatchCandidates(search) } },
+      { code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
       { country: { [Op.like]: like } },
     ];
   }

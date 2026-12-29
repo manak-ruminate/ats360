@@ -8,16 +8,21 @@ exports.listBundle = asyncHandler(async (req, res) => {
 });
 
 exports.downloadBundle = asyncHandler(async (req, res) => {
+  const interviewId = req.body?.interview_id ?? req.query?.interview_id ?? null;
   const result = await documentBundleService.downloadBundle(
     req.params.id,
     req.user,
     req.body.keys,
+    { interviewId },
   );
   return sendSuccess(res, result);
 });
 
 exports.downloadBundleZip = asyncHandler(async (req, res) => {
-  const candidateIds = req.body?.candidate_ids || (req.params?.id ? [req.params.id] : []);
+  const candidateIds = req.body?.candidate_ids?.length
+    ? req.body.candidate_ids
+    : (req.params?.id ? [req.params.id] : []);
+  const interviewId = req.body?.interview_id ?? req.query?.interview_id ?? null;
   const keys = req.body?.keys;
   const wantsJson =
     ['0', 'false'].includes(String(req.query?.download ?? '').toLowerCase()) ||
@@ -25,7 +30,7 @@ exports.downloadBundleZip = asyncHandler(async (req, res) => {
     String(req.query?.format ?? '').toLowerCase() === 'json';
 
   if (wantsJson) {
-    const result = await documentBundleService.downloadBundleZip(candidateIds, req.user, keys);
+    const result = await documentBundleService.downloadBundleZip(candidateIds, req.user, keys, { interviewId });
     return sendSuccess(res, result);
   }
 
@@ -33,6 +38,7 @@ exports.downloadBundleZip = asyncHandler(async (req, res) => {
     candidateIds,
     req.user,
     keys,
+    { interviewId },
   );
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);

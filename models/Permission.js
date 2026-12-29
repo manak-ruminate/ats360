@@ -7,7 +7,7 @@ const PERMISSION_FIELDS = [
   'interview_edit',
   'interview_add',
   'interview_delete',
-  'assign_cannndidate_interview',
+  'assign_candidate_interview',
   'interview_update_status',
   'company_view',
   'company_edit',

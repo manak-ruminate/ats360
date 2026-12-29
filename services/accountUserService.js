@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const AppError = require('../errors/AppError');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { User, Permission, Op } = require('../models');
 
 const normalizeEmail = raw => String(raw || '').trim().toLowerCase();
@@ -32,7 +33,7 @@ exports.resolveUserContext = async userOrId => {
 };
 
 const assertEmailAvailable = async (email, excludeUserId = null, transaction = null) => {
-  const where = { email };
+  const where = { email: { [Op.in]: exactMatchCandidates(email, { caseInsensitive: true }) } };
   if (excludeUserId) {
     where.id = { [Op.ne]: excludeUserId };
   }

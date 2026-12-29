@@ -1,9 +1,11 @@
 const bcrypt = require('bcryptjs');
 const AppError = require('../errors/AppError');
 const { toBool } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { normalizeEmail, assertEmailAvailable, DEFAULT_USER_PASSWORD } = require('./accountUserService');
 const { extractPermissionUpdates, pickPermissionFlags } = require('./permissionService');
+const { emitUserProfileRefresh } = require('../config/socket');
 const { User, Role, Permission, Device, Op, sequelize } = require('../models');
 
 const SUB_USER_ROLE_ID = 5;
@@ -15,6 +17,7 @@ const USER_PUBLIC_FIELDS = [
   'role',
   'role_id',
   'is_active',
+  'system_off',
   'created_by',
   'update_by',
   'created_at',
@@ -78,6 +81,7 @@ const formatUser = (userInstance, devices = []) => {
     role: plain.role,
     role_id: plain.role_id,
     is_active: Number(plain.is_active ?? 1),
+    system_off: Number(plain.system_off ?? 1),
     created_by: plain.created_by ?? null,
     update_by: plain.update_by ?? null,
     created_at: plain.created_at,
@@ -130,8 +134,8 @@ exports.listUsers = async (query = {}) => {
   if (search) {
     const like = `%${search}%`;
     where[Op.or] = [
-      { name: { [Op.like]: like } },
-      { email: { [Op.like]: like } },
+      { name: { [Op.in]: exactMatchCandidates(search) } },
+      { email: { [Op.in]: exactMatchCandidates(search, { caseInsensitive: true }) } },
       { role: { [Op.like]: like } },
     ];
   }
@@ -265,9 +269,20 @@ exports.updateUser = async (id, body = {}) => {
     if (body.is_active !== undefined) {
       updates.is_active = toBool(body.is_active) ? 1 : 0;
     }
+    if (body.system_off !== undefined) {
+      updates.system_off = toBool(body.system_off) ? 1 : 0;
+    } else if (updates.is_active === 1) {
+      updates.system_off = 1;
+    }
 
     if (Object.keys(updates).length) {
       await existing.update(updates, { transaction });
+    }
+    if (updates.is_active === 1) {
+      await Device.update(
+        { device_active: 1 },
+        { where: { user_id: String(existing.id) }, transaction },
+      );
     }
 
     if (Object.keys(permUpdates).length) {
@@ -297,6 +312,16 @@ exports.updateUser = async (id, body = {}) => {
   });
 };
 
+// Wrap updateUser export to emit socket profile refresh after commit
+const _updateUserTx = exports.updateUser;
+exports.updateUser = async (id, body = {}) => {
+  const updated = await _updateUserTx(id, body);
+  if (updated?.id) {
+    emitUserProfileRefresh([updated.id]).catch(() => {});
+  }
+  return updated;
+};
+
 exports.deleteUser = async (id, currentUserId) => {
   const numericId = Number(id);
   if (!Number.isInteger(numericId) || numericId <= 0) {
@@ -316,4 +341,71 @@ exports.deleteUser = async (id, currentUserId) => {
   });
 
   return numericId;
+};
+
+const parseTargetUserIds = rawIds => {
+  if (!Array.isArray(rawIds)) return [];
+  return [...new Set(rawIds.map(Number).filter(n => Number.isInteger(n) && n > 0))];
+};
+
+exports.deactivateAllUsers = async (currentUserId, body = {}) => {
+  const actorId = Number(currentUserId);
+  const requestedIds = parseTargetUserIds(body.user_ids).filter(id => id !== actorId);
+
+  const result = await sequelize.transaction(async transaction => {
+    const userWhere = requestedIds.length
+      ? { id: { [Op.in]: requestedIds } }
+      : { id: { [Op.ne]: actorId } };
+
+    const [deactivatedUsers] = await User.update(
+      { is_active: 0, system_off: 0 },
+      { where: userWhere, transaction },
+    );
+
+    const deviceWhere = requestedIds.length
+      ? { user_id: { [Op.in]: requestedIds.map(String) } }
+      : { user_id: { [Op.ne]: String(actorId) } };
+
+    const [deactivatedDevices] = await Device.update(
+      { device_active: 0 },
+      { where: deviceWhere, transaction },
+    );
+
+    return {
+      deactivated_users: deactivatedUsers,
+      deactivated_devices: deactivatedDevices,
+      excluded_admin_id: actorId,
+    };
+  });
+
+  emitUserProfileRefresh(requestedIds.length ? requestedIds : 'ALL').catch(() => {});
+  return result;
+};
+
+exports.activateAllUsers = async (body = {}) => {
+  const requestedIds = parseTargetUserIds(body.user_ids);
+
+  const result = await sequelize.transaction(async transaction => {
+    const userWhere = requestedIds.length ? { id: { [Op.in]: requestedIds } } : {};
+    const [activatedUsers] = await User.update(
+      { is_active: 1, system_off: 1 },
+      { where: userWhere, transaction },
+    );
+
+    const deviceWhere = requestedIds.length
+      ? { user_id: { [Op.in]: requestedIds.map(String) } }
+      : {};
+    const [activatedDevices] = await Device.update(
+      { device_active: 1 },
+      { where: deviceWhere, transaction },
+    );
+
+    return {
+      activated_users: activatedUsers,
+      activated_devices: activatedDevices,
+    };
+  });
+
+  emitUserProfileRefresh(requestedIds.length ? requestedIds : 'ALL').catch(() => {});
+  return result;
 };

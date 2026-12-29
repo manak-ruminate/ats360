@@ -29,3 +29,13 @@ exports.deleteUser = asyncHandler(async (req, res) => {
   const id = await userService.deleteUser(targetId, req.user.id);
   return sendSuccess(res, { message: 'User deleted successfully', id });
 });
+
+exports.deactivateAllUsers = asyncHandler(async (req, res) => {
+  const data = await userService.deactivateAllUsers(req.user.id, req.body);
+  return sendSuccess(res, { message: 'Users deactivated successfully', data });
+});
+
+exports.activateAllUsers = asyncHandler(async (req, res) => {
+  const data = await userService.activateAllUsers(req.body);
+  return sendSuccess(res, { message: 'Users activated successfully', data });
+});

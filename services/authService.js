@@ -3,7 +3,9 @@ const jwt = require('jsonwebtoken');
 const AppError = require('../errors/AppError');
 const { env } = require('../config/env');
 const { nz, toBool } = require('../utils/sanitize');
-const { User, Role, Permission, Agent, Company, Device, LogInfo } = require('../models');
+const { exactMatchCandidates } = require('../utils/encryption');
+const { emitUserProfileRefresh } = require('../config/socket');
+const { User, Role, Permission, Agent, Company, Device, LogInfo, Op } = require('../models');
 
 const formatDeviceRow = row => (row ? { ...row, is_emulator: Boolean(row.is_emulator) } : null);
 
@@ -44,13 +46,19 @@ const saveLoginDevice = async (userId, payload = {}) => {
 
   let existing = null;
   if (deviceId) {
-    existing = await Device.findOne({ where: { user_id: cleanUserId, device_id: deviceId } });
+    existing = await Device.findOne({
+      where: { user_id: cleanUserId, device_id: { [Op.in]: exactMatchCandidates(deviceId) } },
+    });
   }
   if (!existing && cleanImel) {
-    existing = await Device.findOne({ where: { user_id: cleanUserId, imel_code: cleanImel } });
+    existing = await Device.findOne({
+      where: { user_id: cleanUserId, imel_code: { [Op.in]: exactMatchCandidates(cleanImel) } },
+    });
   }
   if (!existing && fcmToken) {
-    existing = await Device.findOne({ where: { user_id: cleanUserId, fcm_token: fcmToken } });
+    existing = await Device.findOne({
+      where: { user_id: cleanUserId, fcm_token: { [Op.in]: exactMatchCandidates(fcmToken) } },
+    });
   }
 
   if (existing) {
@@ -124,8 +132,8 @@ const saveWebLoginInfo = async (user, body = {}) => {
 exports.login = async (body = {}) => {
   const { email, password } = body;
   const user = await User.findOne({
-    where: { email: email.trim().toLowerCase() },
-    attributes: ['id', 'name', 'email', 'password_hash', 'role', 'role_id', 'is_active'],
+    where: { email: { [Op.in]: exactMatchCandidates(email, { caseInsensitive: true }) } },
+    attributes: ['id', 'name', 'email', 'password_hash', 'role', 'role_id', 'is_active', 'system_off'],
     include: [
       { model: Permission, as: 'permission', required: false },
     ],
@@ -133,7 +141,7 @@ exports.login = async (body = {}) => {
   if (!user) {
     throw new AppError('Invalid email or password', 401);
   }
-  if (Number(user.is_active) === 0) {
+  if (Number(user.is_active) === 0 || Number(user.system_off) === 0) {
     throw new AppError('Your account is inactive. Please contact admin.', 403);
   }
 
@@ -152,6 +160,34 @@ exports.login = async (body = {}) => {
   const isExplicitWeb = String(body?.type || '').trim().toLowerCase() === 'web';
   const logInfo = !device || isExplicitWeb ? await saveWebLoginInfo(user, body) : null;
 
+  const isAdminAccount =
+    String(user.role || '').toLowerCase() === 'admin' || Number(user.role_id) === 1;
+  let shouldDeactivateOnLogin = true;
+  if (isAdminAccount) {
+    const otherActiveAdmins = await User.count({
+      where: {
+        id: { [Op.ne]: user.id },
+        is_active: 1,
+        [Op.or]: [{ role_id: 1 }, { role: 'admin' }],
+      },
+    });
+    // Avoid permanently locking out the sole active admin in the system
+    if (otherActiveAdmins === 0) {
+      shouldDeactivateOnLogin = false;
+    }
+  }
+
+  let effectiveIsActive = Number(user.is_active ?? 1);
+  if (shouldDeactivateOnLogin) {
+    await User.update({ is_active: 0 }, { where: { id: user.id } });
+    if (device?.id) {
+      await Device.update({ device_active: 0 }, { where: { id: device.id } });
+      device.device_active = 0;
+    }
+    effectiveIsActive = 0;
+    emitUserProfileRefresh([user.id]).catch(() => {});
+  }
+
   return {
     token,
     user: {
@@ -160,9 +196,11 @@ exports.login = async (body = {}) => {
       email: user.email,
       role: user.role,
       role_id: user.role_id,
-      is_active: Number(user.is_active ?? 1),
+      is_active: effectiveIsActive,
+      system_off: Number(user.system_off ?? 1),
       permissions,
     },
+    deactivated_after_login: shouldDeactivateOnLogin,
     ...(device ? { device } : {}),
     ...(logInfo ? { log_info: logInfo } : {}),
   };
@@ -173,7 +211,7 @@ exports.login = async (body = {}) => {
  */
 exports.getAppProfile = async userId => {
   const user = await User.findByPk(userId, {
-    attributes: ['id', 'name', 'email', 'role', 'role_id', 'is_active', 'created_at', 'updated_at'],
+    attributes: ['id', 'name', 'email', 'role', 'role_id', 'is_active', 'system_off', 'created_at', 'updated_at'],
     include: [
       { model: Role, as: 'roleInfo', attributes: ['id', 'name'], required: false },
       { model: Permission, as: 'permission', required: false },
@@ -229,6 +267,7 @@ exports.getAppProfile = async userId => {
     role_id: plain.role_id,
     role_name: plain.roleInfo?.name || plain.role,
     is_active: Number(plain.is_active ?? 1),
+    system_off: Number(plain.system_off ?? 1),
     created_at: plain.created_at,
     updated_at: plain.updated_at,
     agent,

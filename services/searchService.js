@@ -1,4 +1,5 @@
 const { resolveUserContext } = require('./accountUserService');
+const { exactMatchCandidates, exactMatchSqlList } = require('../utils/encryption');
 const {
   Candidate,
   CandidateDocument,
@@ -19,29 +20,30 @@ exports.globalSearch = async (userOrId, rawQuery) => {
 
   const like = `%${q}%`;
   const escLike = sequelize.escape(like);
+  const docNumIn = exactMatchSqlList(q, v => sequelize.escape(v));
 
   const [candidates, agents, companies, interviews] = await Promise.all([
     Candidate.findAll({
       where: {
         user_id: userId,
         [Op.or]: [
-          { full_name: { [Op.like]: like } },
-          { candidate_code: { [Op.like]: like } },
-          { phone: { [Op.like]: like } },
-          { email: { [Op.like]: like } },
+          { full_name: { [Op.in]: exactMatchCandidates(q) } },
+          { candidate_code: { [Op.in]: exactMatchCandidates(q, { uppercase: true }) } },
+          { phone: { [Op.in]: exactMatchCandidates(q) } },
+          { email: { [Op.in]: exactMatchCandidates(q, { caseInsensitive: true }) } },
           { profession_applied: { [Op.like]: like } },
           { target_country: { [Op.like]: like } },
           { current_status: { [Op.like]: like } },
-          { '$documents.passport_number$': { [Op.like]: like } },
-          { '$documents.surname$': { [Op.like]: like } },
-          { '$documents.given_names$': { [Op.like]: like } },
-          { '$documents.father_name$': { [Op.like]: like } },
-          { '$documents.mother_name$': { [Op.like]: like } },
-          { '$documents.file_number$': { [Op.like]: like } },
-          { '$documents.aadhaar_number$': { [Op.like]: like } },
-          { '$documents.driving_license_no$': { [Op.like]: like } },
-          { '$agent.name$': { [Op.like]: like } },
-          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_id_documents x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.doc_number LIKE ${escLike})`),
+          { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(q, { uppercase: true }) } },
+          { '$documents.surname$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.given_names$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.father_name$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.mother_name$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.file_number$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.aadhaar_number$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$documents.driving_license_no$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$agent.name$': { [Op.in]: exactMatchCandidates(q) } },
+          sequelize.literal(`EXISTS (SELECT 1 FROM candidate_id_documents x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.doc_number IN (${docNumIn}))`),
           sequelize.literal(`EXISTS (SELECT 1 FROM candidate_experiences x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.job_title LIKE ${escLike})`),
           sequelize.literal(`EXISTS (SELECT 1 FROM candidate_education x WHERE x.candidate_id = Candidate.id AND x.deleted_at IS NULL AND x.course LIKE ${escLike})`),
         ],
@@ -73,8 +75,8 @@ exports.globalSearch = async (userOrId, rawQuery) => {
       where: {
         ...(isAdmin ? {} : { user_id: userId }),
         [Op.or]: [
-          { name: { [Op.like]: like } },
-          { phone: { [Op.like]: like } },
+          { name: { [Op.in]: exactMatchCandidates(q) } },
+          { phone: { [Op.in]: exactMatchCandidates(q) } },
           { channel_type: { [Op.like]: like } },
         ],
       },
@@ -99,8 +101,8 @@ exports.globalSearch = async (userOrId, rawQuery) => {
         ...(isAdmin ? {} : { user_id: userId }),
         is_active: 1,
         [Op.or]: [
-          { name: { [Op.like]: like } },
-          { code: { [Op.like]: like } },
+          { name: { [Op.in]: exactMatchCandidates(q) } },
+          { code: { [Op.in]: exactMatchCandidates(q, { uppercase: true }) } },
           { country: { [Op.like]: like } },
         ],
       },
@@ -125,8 +127,8 @@ exports.globalSearch = async (userOrId, rawQuery) => {
         [Op.or]: [
           { title: { [Op.like]: like } },
           { country: { [Op.like]: like } },
-          { '$company.name$': { [Op.like]: like } },
-          { '$company.code$': { [Op.like]: like } },
+          { '$company.name$': { [Op.in]: exactMatchCandidates(q) } },
+          { '$company.code$': { [Op.in]: exactMatchCandidates(q, { uppercase: true }) } },
         ],
       },
       attributes: [

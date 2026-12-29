@@ -25,6 +25,11 @@ const env = {
       return process.env.JWT_EXPIRES_IN || '7d';
     },
   },
+  encryption: {
+    get key() {
+      return process.env.ENCRYPTION_KEY || '';
+    },
+  },
   upload: {
     maxFileSizeMb: toInt(process.env.MAX_UPLOAD_MB, 50),
   },
@@ -33,6 +38,9 @@ const env = {
 const validateEnv = () => {
   if (env.isProduction && !process.env.JWT_SECRET) {
     throw new Error('JWT_SECRET environment variable must be set in production');
+  }
+  if (env.isProduction && !process.env.ENCRYPTION_KEY) {
+    throw new Error('ENCRYPTION_KEY environment variable must be set in production');
   }
 };
 

@@ -1,6 +1,7 @@
 const AppError = require('../errors/AppError');
 const { fileUrl, fieldFileUrl } = require('../config/uploads');
 const { nz } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const {
   Candidate,
@@ -16,9 +17,9 @@ const LOCKED_MSG = 'Candidate is marked as deployed. Profile and documents are l
 const PROFILE_CONFIGS = {
   education: {
     model: CandidateEducation,
-    fields: ['level', 'course', 'institution', 'board_university', 'year_of_passing', 'grade'],
+    fields: ['level', 'course', 'institution', 'board_university', 'university', 'year_of_passing', 'grade'],
     required: ['level'],
-    searchFields: ['level', 'course', 'institution', 'board_university', 'grade'],
+    searchFields: ['level', 'course', 'institution', 'board_university', 'university', 'grade'],
     files: { document: 'document_url' },
     order: [['id', 'DESC']],
     prefixes: ['education_', 'edu_'],
@@ -156,7 +157,11 @@ exports.listEntries = async (kind, candidateId, userId, query = {}) => {
   const where = { candidate_id: candidateId };
   if (search) {
     const like = `%${search}%`;
-    where[Op.or] = cfg.searchFields.map(field => ({ [field]: { [Op.like]: like } }));
+    where[Op.or] = cfg.searchFields.map(field =>
+      field === 'doc_number' || field === 'university'
+        ? { [field]: { [Op.in]: exactMatchCandidates(search) } }
+        : { [field]: { [Op.like]: like } },
+    );
   }
 
   const { count: total, rows } = await cfg.model.findAndCountAll({

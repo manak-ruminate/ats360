@@ -4,8 +4,8 @@ module.exports = (sequelize, DataTypes) => {
     {
       id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
       user_id: { type: DataTypes.INTEGER, allowNull: false },
-      name: { type: DataTypes.STRING(150), allowNull: false },
-      code: { type: DataTypes.STRING(50), allowNull: true },
+      name: { type: DataTypes.STRING(500), allowNull: false },
+      code: { type: DataTypes.STRING(500), allowNull: true },
       country: { type: DataTypes.STRING(100), allowNull: true },
       is_active: { type: DataTypes.TINYINT(1), defaultValue: 1 },
       created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },

@@ -1,6 +1,8 @@
 const AppError = require('../errors/AppError');
 const { toBool } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { emitUserProfileRefresh } = require('../config/socket');
 const { Permission, User, Op, Sequelize } = require('../models');
 
 const PERMISSION_FIELDS = Permission.PERMISSION_FIELDS;
@@ -11,8 +13,8 @@ const extractPermissionUpdates = (body = {}, includeMissingAsZero = false) => {
     (body?.permission && typeof body.permission === 'object' ? body.permission : null) ||
     {};
   const source = { ...body, ...nested };
-  if (source.assign_cannndidate_interview === undefined && source.assign_candidate_interview !== undefined) {
-    source.assign_cannndidate_interview = source.assign_candidate_interview;
+  if (source.assign_candidate_interview === undefined && source.assign_cannndidate_interview !== undefined) {
+    source.assign_candidate_interview = source.assign_cannndidate_interview;
   }
 
   const out = {};
@@ -61,8 +63,8 @@ exports.listPermissions = async (query = {}) => {
   if (search) {
     const like = `%${search}%`;
     where[Op.or] = [
-      { name: { [Op.like]: like } },
-      { email: { [Op.like]: like } },
+      { name: { [Op.in]: exactMatchCandidates(search) } },
+      { email: { [Op.in]: exactMatchCandidates(search, { caseInsensitive: true }) } },
       { role: { [Op.like]: like } },
     ];
   }
@@ -149,7 +151,7 @@ exports.getAppPermissions = async userId => {
         edit: permissions.interview_edit,
         add: permissions.interview_add,
         delete: permissions.interview_delete,
-        assign_candidate: permissions.assign_cannndidate_interview,
+        assign_candidate: permissions.assign_candidate_interview,
         update_status: permissions.interview_update_status,
       },
       company: {
@@ -182,7 +184,9 @@ exports.upsertPermission = async (userId, body = {}) => {
       throw new AppError('Provide at least one permission field to update', 400);
     }
     await existing.update(updates);
-    return fetchOneByUserId(numericUserId);
+    const resPerm = await fetchOneByUserId(numericUserId);
+    emitUserProfileRefresh([numericUserId]).catch(() => {});
+    return resPerm;
   }
 
   await Permission.destroy({
@@ -196,7 +200,9 @@ exports.upsertPermission = async (userId, body = {}) => {
     ...extractPermissionUpdates(body, true),
   };
   await Permission.create(payload);
-  return fetchOneByUserId(numericUserId);
+  const resPerm = await fetchOneByUserId(numericUserId);
+  emitUserProfileRefresh([numericUserId]).catch(() => {});
+  return resPerm;
 };
 
 exports.deletePermission = async userId => {
@@ -206,5 +212,6 @@ exports.deletePermission = async userId => {
     throw new AppError('Permission record not found', 404);
   }
   await found.destroy();
+  emitUserProfileRefresh([numericUserId]).catch(() => {});
   return numericUserId;
 };

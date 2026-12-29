@@ -1,7 +1,9 @@
 const AppError = require('../errors/AppError');
 const { nz } = require('../utils/sanitize');
+const { exactMatchCandidates } = require('../utils/encryption');
 const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
 const { resolveUserContext } = require('./accountUserService');
+const { emitUserProfileRefresh } = require('../config/socket');
 const { Device, LogInfo, User, Op } = require('../models');
 
 const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v);
@@ -62,12 +64,11 @@ const attachUserInfo = async rows => {
 };
 
 const buildUserSearchIds = async search => {
-  const like = `%${search}%`;
   const matchedUsers = await User.findAll({
     where: {
       [Op.or]: [
-        { name: { [Op.like]: like } },
-        { email: { [Op.like]: like } },
+        { name: { [Op.in]: exactMatchCandidates(search) } },
+        { email: { [Op.in]: exactMatchCandidates(search, { caseInsensitive: true }) } },
       ],
     },
     attributes: ['id'],
@@ -105,10 +106,10 @@ exports.listDevices = async (userOrId, query = {}, options = {}) => {
     const matchedUserIds = await buildUserSearchIds(search);
     baseWhere[Op.or] = [
       { user_id: { [Op.like]: like } },
-      { device_id: { [Op.like]: like } },
-      { imel_code: { [Op.like]: like } },
+      { device_id: { [Op.in]: exactMatchCandidates(search) } },
+      { imel_code: { [Op.in]: exactMatchCandidates(search) } },
       { mobile_version: { [Op.like]: like } },
-      { device_name: { [Op.like]: like } },
+      { device_name: { [Op.in]: exactMatchCandidates(search) } },
       { brand: { [Op.like]: like } },
       { manufacturer: { [Op.like]: like } },
       { model: { [Op.like]: like } },
@@ -116,7 +117,7 @@ exports.listDevices = async (userOrId, query = {}, options = {}) => {
       { os_version: { [Op.like]: like } },
       { app_version: { [Op.like]: like } },
       { bundle_id: { [Op.like]: like } },
-      { fcm_token: { [Op.like]: like } },
+      { fcm_token: { [Op.in]: exactMatchCandidates(search) } },
       ...(matchedUserIds.length ? [{ user_id: { [Op.in]: matchedUserIds } }] : []),
     ];
   }
@@ -199,8 +200,8 @@ exports.listLogInfo = async (userOrId, query = {}) => {
     const matchedUserIds = await buildUserSearchIds(search);
     where[Op.or] = [
       { user_id: { [Op.like]: like } },
-      { empCode: { [Op.like]: like } },
-      { ip: { [Op.like]: like } },
+      { empCode: { [Op.in]: exactMatchCandidates(search) } },
+      { ip: { [Op.in]: exactMatchCandidates(search) } },
       { type: { [Op.like]: like } },
       { login_by: { [Op.like]: like } },
       ...(matchedUserIds.length ? [{ user_id: { [Op.in]: matchedUserIds } }] : []),
@@ -298,8 +299,10 @@ exports.updateDevice = async (id, body = {}) => {
     throw new AppError('Provide at least one field to update', 400);
   }
 
+  const prevUserId = existing.user_id;
   await existing.update(updates);
   const [enriched] = await attachUserInfo([existing.get({ plain: true })]);
+  emitUserProfileRefresh([prevUserId, existing.user_id]).catch(() => {});
   return { ...enriched, is_emulator: Boolean(enriched.is_emulator) };
 };
 
