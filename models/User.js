@@ -9,7 +9,6 @@ module.exports = (sequelize, DataTypes) => {
       role: { type: DataTypes.STRING(50), defaultValue: 'admin' },
       role_id: { type: DataTypes.INTEGER, allowNull: true },
       is_active: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 1 },
-      system_off: { type: DataTypes.TINYINT(1), allowNull: false, defaultValue: 1 },
       created_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
       update_by: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null },
     },

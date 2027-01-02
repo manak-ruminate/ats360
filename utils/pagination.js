@@ -27,15 +27,33 @@ const buildPaginationMeta = (page, limit, total, countOnPage) => {
 };
 
 /**
+ * Check whether an item matches a partial case-insensitive search string across field keys or getter functions.
+ */
+const matchesSearchQuery = (item, search, extractors = []) => {
+  const needle = String(search || '').trim().toLowerCase();
+  if (!needle) return true;
+  return extractors.some(ext => {
+    const val = typeof ext === 'function' ? ext(item) : item?.[ext];
+    if (val === null || val === undefined) return false;
+    return String(val).toLowerCase().includes(needle);
+  });
+};
+
+/**
+ * Filter an array of decrypted records using partial case-insensitive search.
+ */
+const filterBySearch = (items, search, extractors = []) => {
+  const needle = String(search || '').trim().toLowerCase();
+  if (!needle) return items;
+  return items.filter(item => matchesSearchQuery(item, needle, extractors));
+};
+
+/**
  * Filter and paginate an in-memory array using query.search, query.page, and query.limit.
  */
 const paginateArray = (items, query = {}, matchFields = [], defaultLimit = 15) => {
   const { page, limit, offset, search } = parsePagination(query, defaultLimit);
-  const needle = search.toLowerCase();
-
-  const filtered = needle
-    ? items.filter(item => matchFields.some(field => String(item[field] || '').toLowerCase().includes(needle)))
-    : items;
+  const filtered = filterBySearch(items, search, matchFields);
 
   const data = filtered.slice(offset, offset + limit);
   return {
@@ -44,4 +62,10 @@ const paginateArray = (items, query = {}, matchFields = [], defaultLimit = 15) =
   };
 };
 
-module.exports = { parsePagination, buildPaginationMeta, paginateArray };
+module.exports = {
+  parsePagination,
+  buildPaginationMeta,
+  paginateArray,
+  matchesSearchQuery,
+  filterBySearch,
+};

@@ -13,6 +13,7 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: 'Male',
       },
       marital_status: { type: DataTypes.STRING(500), allowNull: true },
+      spouse_name: { type: DataTypes.STRING(500), allowNull: true },
       religion: { type: DataTypes.STRING(500), allowNull: true },
       language: { type: DataTypes.STRING(500), allowNull: true },
       date_of_birth: { type: DataTypes.DATEONLY, allowNull: true },

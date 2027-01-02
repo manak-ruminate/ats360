@@ -5,7 +5,7 @@ const { dirFor, fieldFileUrl, urlToPath } = require('../config/uploads');
 const { buildScannedPassportPdf } = require('../utils/scanPdf');
 const { nz } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const {
   Candidate,
   CandidateDocument,
@@ -16,6 +16,7 @@ const {
   CandidateHiring,
   Agent,
   User,
+  SystemSetting,
   Op,
   Sequelize,
   sequelize,
@@ -117,61 +118,66 @@ const loadProfile = async id => {
 };
 
 const loadCleanProfile = async id => {
-  const candidate = await Candidate.findByPk(id, {
-    attributes: [
-      'id',
-      'candidate_code',
-      'full_name',
-      'phone',
-      'email',
-      'gender',
-      'marital_status',
-      'religion',
-      'language',
-      'date_of_birth',
-      'target_country',
-      'profession_applied',
-      'current_status',
-      'source_type',
-      [Sequelize.col('agent.name'), 'agent_name'],
-      'candidate_photo_url',
-      'consent_video_url',
-      'cv_url',
-      'emergency_contacts',
-    ],
-    include: [
-      { model: Agent, as: 'agent', attributes: [], required: false },
-      {
-        model: CandidateDocument,
-        as: 'documents',
-        required: false,
-        attributes: [
-          'passport_number',
-          'passport_category',
-          'surname',
-          'given_names',
-          'nationality',
-          'sex',
-          'date_of_birth',
-          'place_of_birth',
-          'date_of_issue',
-          'passport_expiry',
-          'place_of_issue',
-          'file_number',
-          'father_name',
-          'mother_name',
-          'address',
-          'front_image_url',
-          'back_image_url',
-          'passport_pdf_url',
-        ],
-      },
-    ],
-  });
+  const [candidate, systemOff] = await Promise.all([
+    Candidate.findByPk(id, {
+      attributes: [
+        'id',
+        'candidate_code',
+        'full_name',
+        'phone',
+        'email',
+        'gender',
+        'marital_status',
+        'spouse_name',
+        'religion',
+        'language',
+        'date_of_birth',
+        'target_country',
+        'profession_applied',
+        'current_status',
+        'source_type',
+        [Sequelize.col('agent.name'), 'agent_name'],
+        'candidate_photo_url',
+        'consent_video_url',
+        'cv_url',
+        'emergency_contacts',
+      ],
+      include: [
+        { model: Agent, as: 'agent', attributes: [], required: false },
+        {
+          model: CandidateDocument,
+          as: 'documents',
+          required: false,
+          attributes: [
+            'passport_number',
+            'passport_category',
+            'surname',
+            'given_names',
+            'nationality',
+            'sex',
+            'date_of_birth',
+            'place_of_birth',
+            'date_of_issue',
+            'passport_expiry',
+            'place_of_issue',
+            'file_number',
+            'father_name',
+            'mother_name',
+            'address',
+            'front_image_url',
+            'back_image_url',
+            'passport_pdf_url',
+          ],
+        },
+      ],
+    }),
+    SystemSetting.getSystemOff(),
+  ]);
   if (!candidate) return null;
   const plain = candidate.get({ plain: true });
   return {
     ...plain,
+    system_off: systemOff,
     documents: plain.documents || null,
   };
 };
@@ -201,20 +207,56 @@ exports.listCandidates = async (userId, query = {}) => {
     }
     baseWhere.agent_id = agentId;
   }
-  if (search) {
-    const like = `%${search}%`;
-    baseWhere[Op.or] = [
-      { full_name: { [Op.in]: exactMatchCandidates(search) } },
-      { phone: { [Op.in]: exactMatchCandidates(search) } },
-      { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-      { profession_applied: { [Op.like]: like } },
-      { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-    ];
+  const where = { ...baseWhere };
+  const hasStatusFilter = status && status.toUpperCase() !== 'ALL';
+  if (hasStatusFilter) {
+    where.current_status = status.toUpperCase();
   }
 
-  const where = { ...baseWhere };
-  if (status && status.toUpperCase() !== 'ALL') {
-    where.current_status = status.toUpperCase();
+  if (search) {
+    const allRows = await Candidate.findAll({
+      where: baseWhere,
+      include: [
+        { model: Agent, as: 'agent', attributes: [], required: false },
+        { model: CandidateDocument, as: 'documents', attributes: [], required: false },
+      ],
+      attributes: {
+        include: [
+          [Sequelize.col('agent.name'), 'agent_name'],
+          [Sequelize.col('agent.channel_type'), 'agent_channel'],
+          [Sequelize.col('documents.passport_number'), 'passport_number'],
+        ],
+      },
+      subQuery: false,
+      order: [['id', 'DESC']],
+    });
+
+    const plainAll = allRows.map(r => r.get({ plain: true }));
+    const searchMatched = filterBySearch(plainAll, search, [
+      'full_name', 'phone', 'candidate_code', 'email', 'profession_applied',
+      'target_country', 'agent_name', 'passport_number',
+      'marital_status', 'spouse_name', 'religion', 'language',
+    ]);
+
+    const kpis = { total: 0, interviewing: 0, selected: 0, deployed: 0 };
+    searchMatched.forEach(r => {
+      kpis.total += 1;
+      const key = String(r.current_status || '').toLowerCase();
+      if (key === 'interviewing' || key === 'selected' || key === 'deployed') {
+        kpis[key] += 1;
+      }
+    });
+
+    const statusMatched = hasStatusFilter
+      ? searchMatched.filter(r => String(r.current_status || '').toUpperCase() === status.toUpperCase())
+      : searchMatched;
+    const data = statusMatched.slice(offset, offset + limit);
+
+    return {
+      data,
+      kpis,
+      pagination: buildPaginationMeta(page, limit, statusMatched.length, data.length),
+    };
   }
 
   const [{ count: total, rows }, kpiRows] = await Promise.all([
@@ -299,11 +341,27 @@ exports.listCandidatesView = async (userId, query = {}) => {
   }
 
   if (search) {
-    where[Op.or] = [
-      { full_name: { [Op.in]: exactMatchCandidates(search) } },
-      { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-      { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-    ];
+    const allRows = await Candidate.findAll({
+      where,
+      include: [{ model: CandidateDocument, as: 'documents', attributes: [], required: false }],
+      attributes: [
+        'id',
+        'candidate_code',
+        'full_name',
+        'candidate_photo_url',
+        'created_at',
+        [Sequelize.col('documents.passport_number'), 'passport_number'],
+      ],
+      subQuery: false,
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+    const matched = filterBySearch(allRows, search, ['full_name', 'candidate_code', 'passport_number']);
+    const data = matched.slice(offset, offset + limit);
+    return {
+      data,
+      pagination: buildPaginationMeta(page, limit, matched.length, data.length),
+    };
   }
 
   const { count: total, rows } = await Candidate.findAndCountAll({
@@ -480,6 +538,7 @@ exports.createCandidate = async (userOrId, body, files = {}) => {
         email: nz(body.email),
         gender: nz(body.gender) || 'Male',
         marital_status: nz(body.marital_status),
+        spouse_name: nz(body.spouse_name),
         religion: nz(body.religion),
         language: normalizeLanguage(body.language),
         date_of_birth: nz(body.date_of_birth),
@@ -585,6 +644,7 @@ exports.updateCandidateDocuments = async (id, userId, body, files = {}) => {
     email: body.email !== undefined ? nz(body.email) : cur.email,
     gender: nz(body.gender) || cur.gender,
     marital_status: body.marital_status !== undefined ? nz(body.marital_status) : cur.marital_status,
+    spouse_name: body.spouse_name !== undefined ? nz(body.spouse_name) : cur.spouse_name,
     religion: body.religion !== undefined ? nz(body.religion) : cur.religion,
     language: body.language !== undefined ? normalizeLanguage(body.language) : cur.language,
     date_of_birth: body.date_of_birth !== undefined ? nz(body.date_of_birth) : cur.date_of_birth,

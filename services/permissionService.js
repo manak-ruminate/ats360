@@ -1,7 +1,7 @@
 const AppError = require('../errors/AppError');
 const { toBool } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const { emitUserProfileRefresh } = require('../config/socket');
 const { Permission, User, Op, Sequelize } = require('../models');
 
@@ -61,12 +61,31 @@ exports.listPermissions = async (query = {}) => {
     where.role_id = Number(query.role_id);
   }
   if (search) {
-    const like = `%${search}%`;
-    where[Op.or] = [
-      { name: { [Op.in]: exactMatchCandidates(search) } },
-      { email: { [Op.in]: exactMatchCandidates(search, { caseInsensitive: true }) } },
-      { role: { [Op.like]: like } },
-    ];
+    const allRows = await User.findAll({
+      where,
+      attributes: ['id', 'name', 'email', 'role', 'role_id'],
+      include: [{ model: Permission, as: 'permission', required: false }],
+      order: [['id', 'ASC']],
+    });
+    const mapped = allRows.map(u => {
+      const plain = u.get({ plain: true });
+      return {
+        user_id: plain.id,
+        id: plain.id,
+        name: plain.name,
+        email: plain.email,
+        role: plain.role,
+        role_id: plain.role_id,
+        permission_id: plain.permission?.id || null,
+        permissions: pickPermissionFlags(plain.permission),
+      };
+    });
+    const matched = filterBySearch(mapped, search, ['name', 'email', 'role']);
+    const data = matched.slice(offset, offset + limit);
+    return {
+      data,
+      pagination: buildPaginationMeta(page, limit, matched.length, data.length),
+    };
   }
 
   const { count: total, rows } = await User.findAndCountAll({

@@ -119,7 +119,7 @@ const initSocket = (httpServer, { getNotifications, getUserProfile, sendNotifica
     socket.on('notifications:send', handleSendNotification);
     socket.on('send:notification', handleSendNotification);
     socket.on('candidate:profile', sendProfile);
-    socket.on('candidate:profile:refresh', sendProfile);
+    socket.on('user:profile:refresh', sendProfile);
   });
 
   return io;
@@ -192,7 +192,7 @@ const emitCandidateProfile = (userIds = [], data) => {
   const envelope = { success: true, data };
   uniqueIds.forEach(uid => {
     delivered += emitToUser(uid, 'candidate:profile', envelope);
-    emitToUser(uid, 'candidate:profile:refresh', envelope);
+    emitToUser(uid, 'user:profile:refresh', envelope);
   });
   return { delivered_sockets: delivered };
 };
@@ -223,7 +223,7 @@ const emitUserProfileRefresh = async (targetUsers = [], { excludeUserIds = [] } 
       if (data) {
         const envelope = { success: true, data };
         delivered += emitToUser(uid, 'candidate:profile', envelope);
-        emitToUser(uid, 'candidate:profile:refresh', envelope);
+        emitToUser(uid, 'user:profile:refresh', envelope);
       }
     } catch (err) {
       console.error(`Socket profile refresh error for user ${uid}:`, err.message);

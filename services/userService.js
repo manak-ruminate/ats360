@@ -2,11 +2,11 @@ const bcrypt = require('bcryptjs');
 const AppError = require('../errors/AppError');
 const { toBool } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const { normalizeEmail, assertEmailAvailable, DEFAULT_USER_PASSWORD } = require('./accountUserService');
 const { extractPermissionUpdates, pickPermissionFlags } = require('./permissionService');
 const { emitUserProfileRefresh } = require('../config/socket');
-const { User, Role, Permission, Device, Op, sequelize } = require('../models');
+const { User, Role, Permission, Device, SystemSetting, Op, sequelize } = require('../models');
 
 const SUB_USER_ROLE_ID = 5;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,7 +17,6 @@ const USER_PUBLIC_FIELDS = [
   'role',
   'role_id',
   'is_active',
-  'system_off',
   'created_by',
   'update_by',
   'created_at',
@@ -81,7 +80,6 @@ const formatUser = (userInstance, devices = []) => {
     role: plain.role,
     role_id: plain.role_id,
     is_active: Number(plain.is_active ?? 1),
-    system_off: Number(plain.system_off ?? 1),
     created_by: plain.created_by ?? null,
     update_by: plain.update_by ?? null,
     created_at: plain.created_at,
@@ -132,12 +130,19 @@ exports.listUsers = async (query = {}) => {
   }
 
   if (search) {
-    const like = `%${search}%`;
-    where[Op.or] = [
-      { name: { [Op.in]: exactMatchCandidates(search) } },
-      { email: { [Op.in]: exactMatchCandidates(search, { caseInsensitive: true }) } },
-      { role: { [Op.like]: like } },
-    ];
+    const allRows = await User.findAll({
+      where,
+      attributes: USER_PUBLIC_FIELDS,
+      include: [{ model: Permission, as: 'permission', required: false }],
+      order: [['id', 'DESC']],
+    });
+    const matched = filterBySearch(allRows.map(r => r.get({ plain: true })), search, ['name', 'email', 'role']);
+    const pageRows = matched.slice(offset, offset + limit);
+    const devicesByUser = await loadDevicesMap(pageRows.map(r => r.id));
+    return {
+      data: pageRows.map(row => formatUser(row, devicesByUser.get(String(row.id)) || [])),
+      pagination: buildPaginationMeta(page, limit, matched.length, pageRows.length),
+    };
   }
 
   const { count: total, rows } = await User.findAndCountAll({
@@ -269,11 +274,6 @@ exports.updateUser = async (id, body = {}) => {
     if (body.is_active !== undefined) {
       updates.is_active = toBool(body.is_active) ? 1 : 0;
     }
-    if (body.system_off !== undefined) {
-      updates.system_off = toBool(body.system_off) ? 1 : 0;
-    } else if (updates.is_active === 1) {
-      updates.system_off = 1;
-    }
 
     if (Object.keys(updates).length) {
       await existing.update(updates, { transaction });
@@ -358,7 +358,7 @@ exports.deactivateAllUsers = async (currentUserId, body = {}) => {
       : { id: { [Op.ne]: actorId } };
 
     const [deactivatedUsers] = await User.update(
-      { is_active: 0, system_off: 0 },
+      { is_active: 0 },
       { where: userWhere, transaction },
     );
 
@@ -371,9 +371,12 @@ exports.deactivateAllUsers = async (currentUserId, body = {}) => {
       { where: deviceWhere, transaction },
     );
 
+    const systemOff = await SystemSetting.setSystemOff(0, actorId, transaction);
+
     return {
       deactivated_users: deactivatedUsers,
       deactivated_devices: deactivatedDevices,
+      system_off: systemOff,
       excluded_admin_id: actorId,
     };
   });
@@ -382,13 +385,13 @@ exports.deactivateAllUsers = async (currentUserId, body = {}) => {
   return result;
 };
 
-exports.activateAllUsers = async (body = {}) => {
+exports.activateAllUsers = async (body = {}, currentUserId = null) => {
   const requestedIds = parseTargetUserIds(body.user_ids);
 
   const result = await sequelize.transaction(async transaction => {
     const userWhere = requestedIds.length ? { id: { [Op.in]: requestedIds } } : {};
     const [activatedUsers] = await User.update(
-      { is_active: 1, system_off: 1 },
+      { is_active: 1 },
       { where: userWhere, transaction },
     );
 
@@ -400,9 +403,12 @@ exports.activateAllUsers = async (body = {}) => {
       { where: deviceWhere, transaction },
     );
 
+    const systemOff = await SystemSetting.setSystemOff(1, currentUserId ? Number(currentUserId) : null, transaction);
+
     return {
       activated_users: activatedUsers,
       activated_devices: activatedDevices,
+      system_off: systemOff,
     };
   });
 

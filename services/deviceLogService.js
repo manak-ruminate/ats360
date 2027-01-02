@@ -1,7 +1,7 @@
 const AppError = require('../errors/AppError');
 const { nz } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const { resolveUserContext } = require('./accountUserService');
 const { emitUserProfileRefresh } = require('../config/socket');
 const { Device, LogInfo, User, Op } = require('../models');
@@ -101,34 +101,43 @@ exports.listDevices = async (userOrId, query = {}, options = {}) => {
     baseWhere.brand = brand;
   }
 
-  if (search) {
-    const like = `%${search}%`;
-    const matchedUserIds = await buildUserSearchIds(search);
-    baseWhere[Op.or] = [
-      { user_id: { [Op.like]: like } },
-      { device_id: { [Op.in]: exactMatchCandidates(search) } },
-      { imel_code: { [Op.in]: exactMatchCandidates(search) } },
-      { mobile_version: { [Op.like]: like } },
-      { device_name: { [Op.in]: exactMatchCandidates(search) } },
-      { brand: { [Op.like]: like } },
-      { manufacturer: { [Op.like]: like } },
-      { model: { [Op.like]: like } },
-      { platform: { [Op.like]: like } },
-      { os_version: { [Op.like]: like } },
-      { app_version: { [Op.like]: like } },
-      { bundle_id: { [Op.like]: like } },
-      { fcm_token: { [Op.in]: exactMatchCandidates(search) } },
-      ...(matchedUserIds.length ? [{ user_id: { [Op.in]: matchedUserIds } }] : []),
-    ];
-  }
-
   const where = { ...baseWhere };
   const activeRaw = nz(query.device_active);
-  if (activeRaw && activeRaw.toUpperCase() !== 'ALL') {
+  const hasActiveFilter = Boolean(activeRaw && activeRaw.toUpperCase() !== 'ALL');
+  if (hasActiveFilter) {
     if (activeRaw !== '0' && activeRaw !== '1') {
       throw new AppError('Valid device_active (0 or 1) is required', 400);
     }
     where.device_active = Number(activeRaw);
+  }
+
+  if (search) {
+    const allRows = await Device.findAll({
+      where: baseWhere,
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+    const enrichedAll = await attachUserInfo(allRows);
+    const searchMatched = filterBySearch(enrichedAll, search, [
+      'user_id', 'device_id', 'imel_code', 'mobile_version', 'device_name',
+      'brand', 'manufacturer', 'model', 'platform', 'os_version', 'app_version',
+      'bundle_id', 'fcm_token', 'user_name', 'user_email',
+    ]);
+    const totalAll = searchMatched.length;
+    const activeCount = searchMatched.filter(r => Number(r.device_active) === 1).length;
+    const statusMatched = hasActiveFilter
+      ? searchMatched.filter(r => Number(r.device_active) === Number(activeRaw))
+      : searchMatched;
+    const pageRows = statusMatched.slice(offset, offset + limit);
+    return {
+      data: pageRows.map(r => ({ ...r, is_emulator: Boolean(r.is_emulator) })),
+      kpis: {
+        total: totalAll,
+        active: activeCount,
+        inactive: Math.max(0, totalAll - activeCount),
+      },
+      pagination: buildPaginationMeta(page, limit, statusMatched.length, pageRows.length),
+    };
   }
 
   const [{ count: total, rows }, totalAll, activeCount] = await Promise.all([
@@ -195,20 +204,29 @@ exports.listLogInfo = async (userOrId, query = {}) => {
     };
   }
 
+  const today = new Date().toISOString().slice(0, 10);
   if (search) {
-    const like = `%${search}%`;
-    const matchedUserIds = await buildUserSearchIds(search);
-    where[Op.or] = [
-      { user_id: { [Op.like]: like } },
-      { empCode: { [Op.in]: exactMatchCandidates(search) } },
-      { ip: { [Op.in]: exactMatchCandidates(search) } },
-      { type: { [Op.like]: like } },
-      { login_by: { [Op.like]: like } },
-      ...(matchedUserIds.length ? [{ user_id: { [Op.in]: matchedUserIds } }] : []),
-    ];
+    const allRows = await LogInfo.findAll({
+      where,
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+    const enrichedAll = await attachUserInfo(allRows);
+    const matched = filterBySearch(enrichedAll, search, [
+      'user_id', 'empCode', 'ip', 'type', 'login_by', 'user_name', 'user_email',
+    ]);
+    const todayCount = matched.filter(r => String(r.created_at || '').slice(0, 10) === today).length;
+    const pageRows = matched.slice(offset, offset + limit);
+    return {
+      data: pageRows,
+      kpis: {
+        total: matched.length,
+        today: todayCount,
+      },
+      pagination: buildPaginationMeta(page, limit, matched.length, pageRows.length),
+    };
   }
 
-  const today = new Date().toISOString().slice(0, 10);
   const [{ count: total, rows }, todayCount] = await Promise.all([
     LogInfo.findAndCountAll({
       where,

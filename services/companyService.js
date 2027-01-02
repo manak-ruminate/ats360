@@ -1,7 +1,7 @@
 const AppError = require('../errors/AppError');
 const { nz } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
 const { Company, Interview, InterviewSlot, CandidateInterviewAttempt, User, Op, Sequelize, sequelize } = require('../models');
 
@@ -21,12 +21,57 @@ exports.listCompanies = async (userOrId, query = {}) => {
     where.country = country;
   }
   if (search) {
-    const like = `%${search}%`;
-    where[Op.or] = [
-      { name: { [Op.in]: exactMatchCandidates(search) } },
-      { code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-      { country: { [Op.like]: like } },
-    ];
+    const allRows = await Company.findAll({
+      where,
+      attributes: {
+        include: [
+          [sequelize.col('user.email'), 'email'],
+          [sequelize.col('user.role'), '_user_role'],
+          [
+            sequelize.literal('(SELECT COUNT(*) FROM interviews i WHERE i.company_id = Company.id AND i.deleted_at IS NULL)'),
+            'drive_count',
+          ],
+          [
+            sequelize.literal(
+              "(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.deleted_at IS NULL AND cia.deleted_at IS NULL AND cia.status = 'SELECTED')",
+            ),
+            'selected_count',
+          ],
+          [
+            sequelize.literal(
+              '(SELECT COUNT(*) FROM candidate_interview_attempts cia JOIN interviews i ON i.id = cia.interview_id WHERE i.company_id = Company.id AND i.deleted_at IS NULL AND cia.deleted_at IS NULL)',
+            ),
+            'assigned_count',
+          ],
+        ],
+      },
+      include: [{ model: User, as: 'user', attributes: [], required: false, paranoid: false }],
+      paranoid: false,
+      subQuery: false,
+      order: [['id', 'DESC']],
+    });
+    const formatted = allRows.map(r => {
+      const { _user_role, assigned_count, ...rest } = r.get({ plain: true });
+      return {
+        ...rest,
+        _assigned_count: Number(assigned_count) || 0,
+        deleted_at: rest.deleted_at ?? null,
+        is_deleted: Boolean(rest.deleted_at),
+        email: _user_role === 'company' ? rest.email : null,
+      };
+    });
+    const matched = filterBySearch(formatted, search, ['name', 'code', 'country', 'email']);
+    const pageData = matched.slice(offset, offset + limit).map(({ _assigned_count, ...rest }) => rest);
+    return {
+      data: pageData,
+      kpis: {
+        total: matched.length,
+        drives: matched.reduce((sum, c) => sum + (Number(c.drive_count) || 0), 0),
+        candidates: matched.reduce((sum, c) => sum + (c._assigned_count || 0), 0),
+        selected: matched.reduce((sum, c) => sum + (Number(c.selected_count) || 0), 0),
+      },
+      pagination: buildPaginationMeta(page, limit, matched.length, pageData.length),
+    };
   }
 
   const [{ count: total, rows }, kpiRow] = await Promise.all([

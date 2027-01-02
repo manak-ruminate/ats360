@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const AppError = require('../errors/AppError');
@@ -5,7 +6,7 @@ const { env } = require('../config/env');
 const { nz, toBool } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
 const { emitUserProfileRefresh } = require('../config/socket');
-const { User, Role, Permission, Agent, Company, Device, LogInfo, Op } = require('../models');
+const { User, Role, Permission, Agent, Company, Device, LogInfo, PasswordResetToken, SystemSetting, Op, sequelize } = require('../models');
 
 const formatDeviceRow = row => (row ? { ...row, is_emulator: Boolean(row.is_emulator) } : null);
 
@@ -131,17 +132,22 @@ const saveWebLoginInfo = async (user, body = {}) => {
  */
 exports.login = async (body = {}) => {
   const { email, password } = body;
-  const user = await User.findOne({
-    where: { email: { [Op.in]: exactMatchCandidates(email, { caseInsensitive: true }) } },
-    attributes: ['id', 'name', 'email', 'password_hash', 'role', 'role_id', 'is_active', 'system_off'],
-    include: [
-      { model: Permission, as: 'permission', required: false },
-    ],
-  });
+  const [user, systemOff] = await Promise.all([
+    User.findOne({
+      where: { email: { [Op.in]: exactMatchCandidates(email, { caseInsensitive: true }) } },
+      attributes: ['id', 'name', 'email', 'password_hash', 'role', 'role_id', 'is_active'],
+      include: [
+        { model: Permission, as: 'permission', required: false },
+      ],
+    }),
+    SystemSetting.getSystemOff(),
+  ]);
   if (!user) {
     throw new AppError('Invalid email or password', 401);
   }
-  if (Number(user.is_active) === 0 || Number(user.system_off) === 0) {
+  const isAdminAccount =
+    String(user.role || '').toLowerCase() === 'admin' || Number(user.role_id) === 1;
+  if (Number(user.is_active) === 0 || (!isAdminAccount && Number(systemOff) === 0)) {
     throw new AppError('Your account is inactive. Please contact admin.', 403);
   }
 
@@ -160,8 +166,6 @@ exports.login = async (body = {}) => {
   const isExplicitWeb = String(body?.type || '').trim().toLowerCase() === 'web';
   const logInfo = !device || isExplicitWeb ? await saveWebLoginInfo(user, body) : null;
 
-  const isAdminAccount =
-    String(user.role || '').toLowerCase() === 'admin' || Number(user.role_id) === 1;
   let shouldDeactivateOnLogin = true;
   if (isAdminAccount) {
     const otherActiveAdmins = await User.count({
@@ -190,6 +194,7 @@ exports.login = async (body = {}) => {
 
   return {
     token,
+    system_off: systemOff,
     user: {
       id: user.id,
       name: user.name,
@@ -197,7 +202,7 @@ exports.login = async (body = {}) => {
       role: user.role,
       role_id: user.role_id,
       is_active: effectiveIsActive,
-      system_off: Number(user.system_off ?? 1),
+      system_off: systemOff,
       permissions,
     },
     deactivated_after_login: shouldDeactivateOnLogin,
@@ -210,13 +215,16 @@ exports.login = async (body = {}) => {
  * Fetch the currently logged-in user's profile, linked agent/company details, devices, and permissions.
  */
 exports.getAppProfile = async userId => {
-  const user = await User.findByPk(userId, {
-    attributes: ['id', 'name', 'email', 'role', 'role_id', 'is_active', 'system_off', 'created_at', 'updated_at'],
-    include: [
-      { model: Role, as: 'roleInfo', attributes: ['id', 'name'], required: false },
-      { model: Permission, as: 'permission', required: false },
-    ],
-  });
+  const [user, systemOff] = await Promise.all([
+    User.findByPk(userId, {
+      attributes: ['id', 'name', 'email', 'role', 'role_id', 'is_active', 'created_at', 'updated_at'],
+      include: [
+        { model: Role, as: 'roleInfo', attributes: ['id', 'name'], required: false },
+        { model: Permission, as: 'permission', required: false },
+      ],
+    }),
+    SystemSetting.getSystemOff(),
+  ]);
   if (!user) {
     throw new AppError('User not found', 404);
   }
@@ -267,7 +275,7 @@ exports.getAppProfile = async userId => {
     role_id: plain.role_id,
     role_name: plain.roleInfo?.name || plain.role,
     is_active: Number(plain.is_active ?? 1),
-    system_off: Number(plain.system_off ?? 1),
+    system_off: systemOff,
     created_at: plain.created_at,
     updated_at: plain.updated_at,
     agent,
@@ -276,4 +284,192 @@ exports.getAppProfile = async userId => {
     devices,
     permissions,
   };
+};
+
+const RESET_OTP_TTL_MINUTES = 15;
+const sha256Hex = value => crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
+
+const findUserByEmail = async email => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+  return User.findOne({
+    where: { email: { [Op.in]: exactMatchCandidates(cleanEmail, { caseInsensitive: true }) } },
+    attributes: ['id', 'name', 'email', 'password_hash', 'is_active'],
+  });
+};
+
+const trySendResetEmail = async ({ to, name, otp, resetToken }) => {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+    return false;
+  }
+  try {
+    const nodemailer = require('nodemailer');
+    const transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT) || 587,
+      secure: String(process.env.SMTP_SECURE || '').toLowerCase() === 'true',
+      auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    });
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM || process.env.SMTP_USER,
+      to,
+      subject: 'Password Reset OTP - Candidate360',
+      text: `Hello ${name || ''},\n\nYour password reset OTP is ${otp} (valid for ${RESET_OTP_TTL_MINUTES} minutes).\nReset token: ${resetToken}\n`,
+    });
+    return true;
+  } catch (err) {
+    console.error('Password reset email send failed:', err.message);
+    return false;
+  }
+};
+
+const findActiveResetRecord = async ({ email, otp, resetToken }) => {
+  const now = new Date();
+  const baseWhere = { used_at: null, expires_at: { [Op.gt]: now } };
+
+  if (resetToken) {
+    const tokenRecord = await PasswordResetToken.findOne({
+      where: { ...baseWhere, token_hash: sha256Hex(`token:${String(resetToken).trim()}`) },
+      order: [['id', 'DESC']],
+    });
+    if (!tokenRecord) {
+      throw new AppError('Invalid or expired reset token', 400);
+    }
+    const user = await User.findByPk(tokenRecord.user_id, { attributes: ['id', 'email'] });
+    if (!user) {
+      throw new AppError('User not found', 404);
+    }
+    return { record: tokenRecord, user };
+  }
+
+  const user = await findUserByEmail(email);
+  if (!user) {
+    throw new AppError('Invalid or expired OTP', 400);
+  }
+  const otpRecord = await PasswordResetToken.findOne({
+    where: {
+      ...baseWhere,
+      user_id: user.id,
+      otp_hash: sha256Hex(`otp:${user.id}:${String(otp).trim()}`),
+    },
+    order: [['id', 'DESC']],
+  });
+  if (!otpRecord) {
+    throw new AppError('Invalid or expired OTP', 400);
+  }
+  return { record: otpRecord, user };
+};
+
+/**
+ * Change password for an authenticated user after verifying current password.
+ */
+exports.changePassword = async (userId, body = {}) => {
+  const oldPassword = String(body.old_password ?? body.current_password ?? body.password ?? '');
+  const newPassword = String(body.new_password || '');
+
+  const user = await User.findByPk(userId, {
+    attributes: ['id', 'email', 'password_hash'],
+  });
+  if (!user) {
+    throw new AppError('User not found', 404);
+  }
+
+  const isMatch = await bcrypt.compare(oldPassword, user.password_hash);
+  if (!isMatch) {
+    throw new AppError('Current password is incorrect', 400);
+  }
+
+  const sameAsOld = await bcrypt.compare(newPassword, user.password_hash);
+  if (sameAsOld) {
+    throw new AppError('New password must be different from current password', 400);
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  await user.update({ password_hash: passwordHash });
+
+  return { user_id: user.id, email: user.email };
+};
+
+/**
+ * Initiate forgot-password flow by generating a 15-minute 6-digit OTP and reset token.
+ */
+exports.forgotPassword = async (body = {}) => {
+  const user = await findUserByEmail(body.email);
+  if (!user) {
+    throw new AppError('No account found with this email', 404);
+  }
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const resetToken = crypto.randomBytes(24).toString('hex');
+  const expiresAt = new Date(Date.now() + RESET_OTP_TTL_MINUTES * 60 * 1000);
+
+  await sequelize.transaction(async transaction => {
+    await PasswordResetToken.update(
+      { used_at: new Date() },
+      { where: { user_id: user.id, used_at: null }, transaction },
+    );
+    await PasswordResetToken.create(
+      {
+        user_id: user.id,
+        otp_hash: sha256Hex(`otp:${user.id}:${otp}`),
+        token_hash: sha256Hex(`token:${resetToken}`),
+        expires_at: expiresAt,
+      },
+      { transaction },
+    );
+  });
+
+  const sentByEmail = await trySendResetEmail({
+    to: user.email,
+    name: user.name,
+    otp,
+    resetToken,
+  });
+
+  return {
+    email: user.email,
+    expires_in_minutes: RESET_OTP_TTL_MINUTES,
+    expires_at: expiresAt.toISOString(),
+    delivery: sentByEmail ? 'email' : 'response',
+    ...(!sentByEmail ? { otp, reset_token: resetToken } : {}),
+  };
+};
+
+/**
+ * Verify a password-reset OTP for a given email without consuming it yet.
+ */
+exports.verifyResetOtp = async (body = {}) => {
+  const { record, user } = await findActiveResetRecord({
+    email: body.email,
+    otp: body.otp,
+  });
+  return {
+    valid: true,
+    email: user.email,
+    expires_at: record.expires_at,
+  };
+};
+
+/**
+ * Reset password using either (email + otp) or reset_token.
+ */
+exports.resetPassword = async (body = {}) => {
+  const newPassword = String(body.new_password ?? body.password ?? '');
+  const { record, user } = await findActiveResetRecord({
+    email: body.email,
+    otp: body.otp,
+    resetToken: body.reset_token ?? body.token,
+  });
+
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  await sequelize.transaction(async transaction => {
+    await user.update({ password_hash: passwordHash }, { transaction });
+    await record.update({ used_at: new Date() }, { transaction });
+    await PasswordResetToken.update(
+      { used_at: new Date() },
+      { where: { user_id: user.id, used_at: null }, transaction },
+    );
+  });
+
+  return { user_id: user.id, email: user.email };
 };

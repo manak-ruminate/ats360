@@ -107,6 +107,7 @@ exports.getCandidateView = async (id, userOrId) => {
         include: [
           [Sequelize.fn('DATE_FORMAT', Sequelize.col('CandidateHiring.hiring_date'), '%Y-%m-%d'), 'hiring_date'],
           [Sequelize.col('attempt.attempt_number'), 'attempt_number'],
+          [Sequelize.col('attempt.deleted_at'), 'attempt_deleted_at'],
           [Sequelize.col('attempt.interview.title'), 'interview_title'],
           [Sequelize.col('attempt.interview.country'), 'deployment_country'],
           [Sequelize.col('attempt.interview.deleted_at'), 'interview_deleted_at'],
@@ -149,7 +150,7 @@ exports.getCandidateView = async (id, userOrId) => {
     experience,
     id_documents: idDocuments,
     interviews: interviews.map(i => ({ ...i, is_deleted: Boolean(i.deleted_at || i.interview_deleted_at) })),
-    hirings: hirings.map(h => ({ ...h, is_interview_deleted: Boolean(h.interview_deleted_at) })),
+    hirings: hirings.map(h => ({ ...h, is_interview_deleted: Boolean(h.interview_deleted_at || h.attempt_deleted_at) })),
   };
 };
 

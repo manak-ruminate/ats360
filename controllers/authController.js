@@ -25,3 +25,23 @@ exports.getAppProfile = asyncHandler(async (req, res) => {
   const data = await authService.getAppProfile(req.user.id);
   return sendSuccess(res, { data });
 });
+
+exports.changePassword = asyncHandler(async (req, res) => {
+  const data = await authService.changePassword(req.user.id, req.body);
+  return sendSuccess(res, { message: 'Password changed successfully', data });
+});
+
+exports.forgotPassword = asyncHandler(async (req, res) => {
+  const data = await authService.forgotPassword(req.body);
+  return sendSuccess(res, { message: 'Password reset OTP generated successfully', data });
+});
+
+exports.verifyResetOtp = asyncHandler(async (req, res) => {
+  const data = await authService.verifyResetOtp(req.body);
+  return sendSuccess(res, { message: 'OTP verified successfully', data });
+});
+
+exports.resetPassword = asyncHandler(async (req, res) => {
+  const data = await authService.resetPassword(req.body);
+  return sendSuccess(res, { message: 'Password reset successfully', data });
+});

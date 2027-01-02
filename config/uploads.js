@@ -22,6 +22,12 @@ const FOLDER_BY_FIELD = {
   pcc_doc: 'hiring',
   visa_doc: 'hiring',
   ticket_doc: 'hiring',
+  stamped_visa: 'hiring',
+  immigration_clearance: 'hiring',
+  siged_affidavit: 'hiring',
+  signed_affidavit: 'hiring',
+  signed_undertaking: 'hiring',
+  signed_undertaking_eng_hindi: 'hiring',
   aadhaar_image: 'documents',
   pan_image: 'documents',
   license_image: 'documents',
@@ -46,7 +52,10 @@ const fieldFileUrl = (files, field, fallback = null) => (
 // public URL -> disk path (blocks path traversal)
 const urlToPath = u => {
   if (!u) return null;
-  const rel = u.replace(/^\/(?:public\/)?uploads\//, '');
+  const rel = String(u)
+    .replace(/^https?:\/\/[^/]+/i, '')
+    .replace(/^\/(?:public\/)?uploads\//, '')
+    .replace(/^uploads\//, '');
   const p = path.join(ROOT, path.normalize(rel));
   return p.startsWith(ROOT) ? p : null;
 };
@@ -154,6 +163,12 @@ const hiringUpload = upload.fields([
   { name: 'pcc_doc', maxCount: 1 },
   { name: 'visa_doc', maxCount: 1 },
   { name: 'ticket_doc', maxCount: 1 },
+  { name: 'stamped_visa', maxCount: 1 },
+  { name: 'immigration_clearance', maxCount: 1 },
+  { name: 'siged_affidavit', maxCount: 1 },
+  { name: 'signed_affidavit', maxCount: 1 },
+  { name: 'signed_undertaking', maxCount: 1 },
+  { name: 'signed_undertaking_eng_hindi', maxCount: 1 },
 ]);
 
 const entryUpload = anyUploadAsMap;

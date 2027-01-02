@@ -4,7 +4,7 @@ module.exports = (sequelize, DataTypes) => {
     {
       id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
       interview_id: { type: DataTypes.INTEGER, allowNull: false },
-      candidate_id: { type: DataTypes.INTEGER, allowNull: false, unique: true },
+      candidate_id: { type: DataTypes.INTEGER, allowNull: false },
       slot_id: { type: DataTypes.INTEGER, allowNull: true },
       attempt_number: { type: DataTypes.INTEGER, defaultValue: 1 },
       status: {
@@ -24,7 +24,6 @@ module.exports = (sequelize, DataTypes) => {
       paranoid: true,
       deletedAt: 'deleted_at',
       indexes: [
-        { unique: true, name: 'uq_candidate_once', fields: ['candidate_id'] },
         { name: 'idx_attempts_interview_status_delete', fields: ['interview_id', 'status', 'deleted_at'] },
         { name: 'idx_attempts_slot_delete', fields: ['slot_id', 'deleted_at'] },
         { name: 'idx_attempts_candidate_delete', fields: ['candidate_id', 'deleted_at'] },

@@ -2,7 +2,7 @@ const AppError = require('../errors/AppError');
 const { fileUrl, fieldFileUrl } = require('../config/uploads');
 const { nz } = require('../utils/sanitize');
 const { exactMatchCandidates } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const {
   Candidate,
   CandidateEducation,
@@ -156,12 +156,17 @@ exports.listEntries = async (kind, candidateId, userId, query = {}) => {
   const { page, limit, offset, search } = parsePagination(query);
   const where = { candidate_id: candidateId };
   if (search) {
-    const like = `%${search}%`;
-    where[Op.or] = cfg.searchFields.map(field =>
-      field === 'doc_number' || field === 'university'
-        ? { [field]: { [Op.in]: exactMatchCandidates(search) } }
-        : { [field]: { [Op.like]: like } },
-    );
+    const allRows = await cfg.model.findAll({
+      where,
+      order: cfg.order,
+    });
+    const plainAll = allRows.map(r => r.get({ plain: true }));
+    const matched = filterBySearch(plainAll, search, cfg.searchFields);
+    const pageData = matched.slice(offset, offset + limit);
+    return {
+      data: pageData,
+      pagination: buildPaginationMeta(page, limit, matched.length, pageData.length),
+    };
   }
 
   const { count: total, rows } = await cfg.model.findAndCountAll({

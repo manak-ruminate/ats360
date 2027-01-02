@@ -36,6 +36,6 @@ exports.deactivateAllUsers = asyncHandler(async (req, res) => {
 });
 
 exports.activateAllUsers = asyncHandler(async (req, res) => {
-  const data = await userService.activateAllUsers(req.body);
+  const data = await userService.activateAllUsers(req.body, req.user.id);
   return sendSuccess(res, { message: 'Users activated successfully', data });
 });

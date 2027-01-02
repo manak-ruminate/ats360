@@ -3,7 +3,6 @@ const path = require('path');
 const AppError = require('../errors/AppError');
 const { dirFor, urlToPath } = require('../config/uploads');
 const { buildDocumentsPdf, buildDocumentsPdfBuffer } = require('../utils/scanPdf');
-const { buildInterviewFormPdfBuffer } = require('../utils/interviewFormPdf');
 const { buildZipArchiveBuffer } = require('../utils/zip');
 const { paginateArray } = require('../utils/pagination');
 const { resolveUserContext } = require('./accountUserService');
@@ -17,7 +16,6 @@ const {
   CandidateHiring,
   CandidateInterviewAttempt,
   Interview,
-  InterviewSlot,
   Op,
 } = require('../models');
 
@@ -28,6 +26,11 @@ const HIRING_DOC_FIELDS = [
   { field: 'pcc_url', shortKey: 'pcc', label: 'PCC (Police Clearance)' },
   { field: 'visa_url', shortKey: 'visa', label: 'Visa' },
   { field: 'ticket_url', shortKey: 'ticket', label: 'Flight Ticket' },
+  { field: 'stamped_visa', shortKey: 'stamped_visa', label: 'Stamped Visa' },
+  { field: 'immigration_clearance', shortKey: 'immigration_clearance', label: 'Immigration Clearance' },
+  { field: 'siged_affidavit', shortKey: 'siged_affidavit', label: 'Signed Affidavit' },
+  { field: 'signed_undertaking', shortKey: 'signed_undertaking', label: 'Signed Undertaking' },
+  { field: 'signed_undertaking_eng_hindi', shortKey: 'signed_undertaking_eng_hindi', label: 'Signed Undertaking (Eng/Hindi)' },
 ];
 
 const ID_LABEL = {
@@ -135,6 +138,11 @@ const collect = async (candidateId, userOrId, { interviewId = null } = {}) => {
         'pcc_url',
         'visa_url',
         'ticket_url',
+        'stamped_visa',
+        'immigration_clearance',
+        'siged_affidavit',
+        'signed_undertaking',
+        'signed_undertaking_eng_hindi',
       ],
       order: [['hiring_date', 'DESC'], ['id', 'DESC']],
       paranoid: false,
@@ -182,13 +190,6 @@ const collect = async (candidateId, userOrId, { interviewId = null } = {}) => {
 
   return {
     items: out,
-    formContext: {
-      candidateId,
-      candidate: base,
-      document: passport,
-      education: edu,
-      experience: exp,
-    },
     header: {
       title: base.full_name
         ? `${base.full_name}${base.candidate_code ? ` (${base.candidate_code})` : ''}`
@@ -214,19 +215,15 @@ exports.listBundle = async (candidateId, userId, query = {}) => {
   return paginateArray(formatted, query, ['group', 'label', 'type', 'key']);
 };
 
-const wantsInterviewFormKey = keys =>
-  Array.isArray(keys) && keys.some(k => k === 'interview_form' || String(k).endsWith(':interview_form'));
-
-const buildPagesFromBundle = async (bundle, keys, { interviewId = null } = {}) => {
-  const wantsInterviewForm = wantsInterviewFormKey(keys) || (!Array.isArray(keys) && Boolean(interviewId));
+const buildPagesFromBundle = async (bundle, keys) => {
   let chosen = bundle.items;
   if (Array.isArray(keys)) {
     const wanted = new Set(keys);
     chosen = bundle.items.filter(d => wanted.has(d.key) || (d.shortKey && wanted.has(d.shortKey)));
-    if (!chosen.length && !wantsInterviewForm) {
+    if (!chosen.length) {
       throw new AppError('Selected documents were not found', 400);
     }
-  } else if (!chosen.length && !wantsInterviewForm) {
+  } else if (!chosen.length) {
     throw new AppError('No documents found for candidate', 400);
   }
 
@@ -240,63 +237,6 @@ const buildPagesFromBundle = async (bundle, keys, { interviewId = null } = {}) =
     byPage[d.page].files.push({ path: urlToPath(d.url), type: d.type });
   });
 
-  const hasUploadedInterviewForm = chosen.some(
-    d => (d.shortKey === 'interview_form' || d.key === 'interview_form') && d.url && fs.existsSync(urlToPath(d.url)),
-  );
-  if (wantsInterviewForm && !hasUploadedInterviewForm && bundle.formContext) {
-    const ctx = bundle.formContext;
-    const attemptWhere = {
-      candidate_id: ctx.candidateId,
-      ...(interviewId ? { interview_id: Number(interviewId) } : {}),
-    };
-    const latestAttempt = await CandidateInterviewAttempt.findOne({
-      where: attemptWhere,
-      attributes: ['id', 'interview_id', 'status', 'offer_accepted', 'remarks'],
-      include: [{ model: InterviewSlot, as: 'slot', attributes: ['location'], required: false, paranoid: false }],
-      order: [['id', 'DESC']],
-      paranoid: false,
-      raw: true,
-    });
-
-    let hiring = null;
-    if (latestAttempt?.id) {
-      hiring = await CandidateHiring.findOne({
-        where: { interview_attempt_id: latestAttempt.id },
-        attributes: ['id', 'hiring_date', 'currency', 'monthly_salary', 'food_allowance', 'accommodation_allowance', 'transport_allowance', 'agency_charge', 'duty_hours', 'gamca_status', 'remarks'],
-        order: [['hiring_date', 'DESC'], ['id', 'DESC']],
-        paranoid: false,
-        raw: true,
-      });
-    }
-    if (!hiring && !interviewId) {
-      hiring = await CandidateHiring.findOne({
-        where: { candidate_id: ctx.candidateId },
-        attributes: ['id', 'hiring_date', 'currency', 'monthly_salary', 'food_allowance', 'accommodation_allowance', 'transport_allowance', 'agency_charge', 'duty_hours', 'gamca_status', 'remarks'],
-        order: [['hiring_date', 'DESC'], ['id', 'DESC']],
-        paranoid: false,
-        raw: true,
-      });
-    }
-
-    const interviewLocation = latestAttempt?.['slot.location'] || '';
-    const photoPath = ctx.candidate?.candidate_photo_url ? urlToPath(ctx.candidate.candidate_photo_url) : null;
-    const formBuffer = await buildInterviewFormPdfBuffer({
-      candidate: ctx.candidate,
-      document: ctx.document,
-      education: ctx.education,
-      experience: ctx.experience,
-      interviewLocation,
-      photoPath,
-      hiring,
-      attempt: latestAttempt,
-    });
-    pages.push({
-      title: 'Interview Application Form',
-      compact: false,
-      files: [{ buffer: formBuffer, type: 'pdf' }],
-    });
-  }
-
   if (!pages.length) {
     throw new AppError('Selected documents were not found', 400);
   }
@@ -307,7 +247,7 @@ const buildPagesFromBundle = async (bundle, keys, { interviewId = null } = {}) =
 const buildPagesForKeys = async (candidateId, userId, keys, { interviewId = null } = {}) => {
   const bundle = await collect(candidateId, userId, { interviewId });
   if (!bundle) throw new AppError('Candidate not found', 404);
-  return await buildPagesFromBundle(bundle, keys, { interviewId });
+  return await buildPagesFromBundle(bundle, keys);
 };
 
 exports.downloadBundle = async (candidateId, userId, keys, options = {}) => {
@@ -384,7 +324,7 @@ exports.generateBundleZipBuffer = async (candidateIds, userOrId, keys, { intervi
 
     let builtPages;
     try {
-      builtPages = await buildPagesFromBundle(bundle, keys, { interviewId: cleanInterviewId });
+      builtPages = await buildPagesFromBundle(bundle, keys);
     } catch (err) {
       skippedCandidates.push({ candidate_id: cid, name: bundle.header?.title || null, reason: err.message });
       continue;

@@ -2,7 +2,7 @@ const AppError = require('../errors/AppError');
 const { fileUrl } = require('../config/uploads');
 const { toIsoTimestamp, nz } = require('../utils/sanitize');
 const { exactMatchCandidates, exactMatchSqlList } = require('../utils/encryption');
-const { parsePagination, buildPaginationMeta } = require('../utils/pagination');
+const { parsePagination, buildPaginationMeta, filterBySearch } = require('../utils/pagination');
 const { createLinkedUser, updateLinkedUser, deleteLinkedUser, resolveUserContext } = require('./accountUserService');
 const { pickPermissionFlags } = require('./permissionService');
 const { emitUserProfileRefresh } = require('../config/socket');
@@ -100,17 +100,50 @@ exports.listAgents = async (_userOrId, query = {}) => {
   if (channelType && channelType.toUpperCase() !== 'ALL') {
     where.channel_type = channelType.toUpperCase();
   }
+
   if (search) {
-    const like = `%${search}%`;
-    const inVals = exactMatchSqlList(search, v => sequelize.escape(v), { uppercase: true });
-    where[Op.or] = [
-      { name: { [Op.in]: exactMatchCandidates(search) } },
-      { phone: { [Op.in]: exactMatchCandidates(search) } },
-      { channel_type: { [Op.like]: like } },
-      sequelize.literal(
-        `EXISTS (SELECT 1 FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND (c.full_name IN (${inVals}) OR c.candidate_code IN (${inVals})))`,
-      ),
-    ];
+    const allRows = await Agent.findAll({
+      where,
+      attributes: {
+        include: [
+          [sequelize.col('user.email'), 'email'],
+          [sequelize.col('user.role'), '_user_role'],
+          [
+            sequelize.literal('(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL)'),
+            'candidate_count',
+          ],
+          [
+            sequelize.literal(
+              "(SELECT COUNT(*) FROM candidates c WHERE c.agent_id = Agent.id AND c.deleted_at IS NULL AND c.current_status IN ('SELECTED', 'DEPLOYED'))",
+            ),
+            'selected_count',
+          ],
+        ],
+      },
+      include: [{ model: User, as: 'user', attributes: [], required: false, paranoid: false }],
+      paranoid: false,
+      subQuery: false,
+      order: [['id', 'DESC']],
+      raw: true,
+    });
+    const enrichedAll = await attachAssignedCandidates(allRows);
+    const matched = filterBySearch(enrichedAll, search, [
+      'name',
+      'phone',
+      'email',
+      'channel_type',
+      item => (item.candidates || []).map(c => `${c.full_name || ''} ${c.candidate_code || ''}`).join(' '),
+    ]);
+    const pageRows = matched.slice(offset, offset + limit);
+    return {
+      data: pageRows,
+      kpis: {
+        total: matched.length,
+        candidates: matched.reduce((sum, a) => sum + (Number(a.candidate_count) || 0), 0),
+        selected: matched.reduce((sum, a) => sum + (Number(a.selected_count) || 0), 0),
+      },
+      pagination: buildPaginationMeta(page, limit, matched.length, pageRows.length),
+    };
   }
 
   const [{ count: total, rows }, kpiRow] = await Promise.all([
@@ -231,24 +264,52 @@ exports.listAgentCandidates = async (userOrId, query = {}, paramAgentId = null) 
   if (sourceType && sourceType.toUpperCase() !== 'ALL') {
     baseClauses.push({ source_type: sourceType.toUpperCase() });
   }
-  if (search) {
-    const like = `%${search}%`;
-    baseClauses.push({
-      [Op.or]: [
-        { full_name: { [Op.in]: exactMatchCandidates(search) } },
-        { phone: { [Op.in]: exactMatchCandidates(search) } },
-        { candidate_code: { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-        { profession_applied: { [Op.like]: like } },
-        { target_country: { [Op.like]: like } },
-        { '$documents.passport_number$': { [Op.in]: exactMatchCandidates(search, { uppercase: true }) } },
-      ],
-    });
-  }
-
   const baseWhere = baseClauses.length === 1 ? baseClauses[0] : { [Op.and]: baseClauses };
-  const where = status.toUpperCase() !== 'ALL'
+  const hasStatusFilter = status.toUpperCase() !== 'ALL';
+  const where = hasStatusFilter
     ? { [Op.and]: [...baseClauses, { current_status: status.toUpperCase() }] }
     : baseWhere;
+
+  if (search) {
+    const allRows = await Candidate.findAll({
+      where: baseWhere,
+      include: [
+        { model: Agent, as: 'agent', attributes: [], required: false },
+        { model: CandidateDocument, as: 'documents', attributes: [], required: false },
+      ],
+      attributes: {
+        include: [
+          [Sequelize.col('agent.name'), 'agent_name'],
+          [Sequelize.col('agent.channel_type'), 'agent_channel'],
+          [Sequelize.col('documents.passport_number'), 'passport_number'],
+        ],
+      },
+      subQuery: false,
+      order: [['id', 'DESC']],
+    });
+    const plainAll = allRows.map(r => r.get({ plain: true }));
+    const searchMatched = filterBySearch(plainAll, search, [
+      'full_name', 'phone', 'candidate_code', 'email',
+      'profession_applied', 'target_country', 'agent_name', 'passport_number',
+    ]);
+    const kpis = { total: 0, interviewing: 0, selected: 0, deployed: 0 };
+    searchMatched.forEach(r => {
+      kpis.total += 1;
+      const key = String(r.current_status || '').toLowerCase();
+      if (key === 'interviewing' || key === 'selected' || key === 'deployed') {
+        kpis[key] += 1;
+      }
+    });
+    const statusMatched = hasStatusFilter
+      ? searchMatched.filter(r => String(r.current_status || '').toUpperCase() === status.toUpperCase())
+      : searchMatched;
+    const data = statusMatched.slice(offset, offset + limit);
+    return {
+      data,
+      kpis,
+      pagination: buildPaginationMeta(page, limit, statusMatched.length, data.length),
+    };
+  }
 
   const [{ count: total, rows }, kpiRows] = await Promise.all([
     Candidate.findAndCountAll({
@@ -318,6 +379,7 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
       'email',
       'gender',
       'marital_status',
+      'spouse_name',
       'religion',
       'language',
       'date_of_birth',
@@ -438,6 +500,7 @@ exports.getAgentCandidateById = async (candidateId, userOrId) => {
     email: candidate.email,
     gender: candidate.gender,
     marital_status: candidate.marital_status ?? null,
+    spouse_name: candidate.spouse_name ?? null,
     religion: candidate.religion ?? null,
     language: candidate.language ?? null,
     date_of_birth: candidate.date_of_birth,
